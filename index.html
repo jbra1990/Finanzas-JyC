@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/au+ib7waNq0Sr/9yegRBUIIMZTE01okRaKtSSvhO60='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-TogCB/O6lKKGGaBvqApUEOg4rrWzYuorsgCe9Vp7mF0='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4388,7 +4388,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = '19faa82513';
+window.__VERSION_APP__ = '1cff7e55b7';
 
 M["cerradura"] = (function () {
 /**
@@ -15791,6 +15791,56 @@ const AJUSTES = [
   },
   {
     /*
+     * Bolivariano igual que el estado de cuenta de noviembre ($343,90). Los
+     * $0,93 «por identificar» eran Medí city ($9,65 en el banco, $8,75 en la
+     * app) y la comisión de la gasolina con su IVA ($0,23, no $0,20): se
+     * corrigen esas dos y se quita la línea. Pedidos ya de $11,26 (la que vino
+     * de Pichincha) es del 19 de noviembre. Lo que falta se apunta.
+     */
+    id: 'bolivariano-estado-2026-11',
+    revisar() {
+      if (!db.cuentas.some((c) => c.id === 'TC-BOLI') || hoyLocal() < ESTADO_BOLI_NOV.hasta) return { estado: 'nada' };
+      const p = planBoliNov();
+      const n = p.apuntar.length + p.mover.length + p.importes.length + p.cuotas.length + (p.quitar ? 1 : 0) + (p.fecha ? 1 : 0);
+      const titulo = 'Bolivariano según el estado de cuenta de noviembre';
+      if (!n) return p.sobran.length ? { estado: 'aviso', titulo, texto: `Sobran ${p.sobran.length}: «Contra el estado de cuenta» dice cuáles.` } : { estado: 'ya', titulo, texto: 'ya coincide: no se toca' };
+      const li = (t) => `<li class="aplicar">${t}</li>`;
+      return {
+        estado: 'aplicar',
+        titulo,
+        texto: `<ul class="ajustes-pasos">
+          ${p.quitar ? li(`Se quita «Cargos del banco por identificar» (${money(p.quitar.monto_total)}): eran Medí city y el IVA de la comisión de la gasolina, que se corrigen abajo`) : ''}
+          ${p.importes.length ? li(`Con el importe del banco: ${p.importes.map((x) => `${esc(x.gasto.detalle)} ${money(x.gasto.monto_total)} → ${money(x.monto)}`).join('; ')}`) : ''}
+          ${p.fecha ? li(`${esc(p.fecha.detalle)} (${money(p.fecha.monto_total)}) es del 19 de noviembre, como en el banco`) : ''}
+          ${p.apuntar.length ? li(`Se apuntan ${p.apuntar.length} que faltan (<strong>${money(redondear(p.apuntar.reduce((t, x) => t + x.monto, 0)))}</strong>):
+            ${p.apuntar.map((x) => `${esc(x.detalle)} ${money(x.monto)} <small>(${esc(textoFecha(x.fecha).replace(/ de \d{4}$/, ''))})</small>`).join('; ')}`) : ''}
+          ${p.mover.length ? li(`Pasan a noviembre: ${p.mover.map((x) => `${esc(x.gasto.detalle)} ${money(x.gasto.monto_total)}`).join('; ')}`) : ''}
+          ${p.cuotas.length ? li(`Cuotas como el banco: ${p.cuotas.map((x) => `${esc(x.gasto.detalle)} ${money(x.app)} → ${money(x.banco.monto)}`).join('; ')}`) : ''}
+          </ul>${p.sobran.length ? `<p class="pista">Además sobran ${p.sobran.length} que el banco no tiene: no se tocan; «Contra el estado de cuenta» dice cuáles.</p>` : ''}
+          <p class="pista">Noviembre queda en $343,90, lo que pide el banco hasta el 15 de diciembre.</p>`,
+      };
+    },
+    aplicar() {
+      const p = planBoliNov();
+      if (p.quitar) eliminar('gastosTarjeta', p.quitar.id);
+      if (p.fecha) upsert('gastosTarjeta', { ...p.fecha, fecha: '2026-11-19' });
+      p.importes.forEach((x) => {
+        cuotasDe(x.gasto.id).forEach((c) => upsert('cuotas', { ...c, monto: x.monto }));
+        upsert('gastosTarjeta', { ...x.gasto, monto_total: x.monto });
+      });
+      p.apuntar.forEach((x) => {
+        if (db.gastosTarjeta.some((g) => g.id === x.id)) return;
+        registrarGastoTarjeta({
+          id: x.id, fecha: x.fecha, tarjeta: 'TC-BOLI', usuario: 'J', detalle: x.detalle, categoria: x.categoria,
+          proposito: 'Estado de cuenta del 30 nov', tipo: 'Corriente', cuotas: 1, montoTotal: x.monto, mesInicio: ESTADO_BOLI_NOV.mes,
+        });
+      });
+      p.mover.forEach((x) => pasarAlMesDelEstado(x.gasto, ESTADO_BOLI_NOV));
+      p.cuotas.forEach((x) => igualarCuotaAlBanco(x));
+    },
+  },
+  {
+    /*
      * Lo que sobraba en noviembre de Pichincha frente al estado del 3 de
      * diciembre, como lo dijo quien lo apuntó: Pretoecuador ($10,23, 20 nov)
      * estaba repetida y se quita; Pedidos ya ($11,26, 24 nov) se pagó con la
@@ -15830,8 +15880,8 @@ const AJUSTES = [
      */
     id: 'bolivariano-cupo-como-banco',
     revisar() {
-      // Sin Europcar no son los datos de este teléfono: nada que cuadrar.
-      if (!db.cuentas.some((c) => c.id === 'TC-BOLI') || !europcar()) return { estado: 'nada' };
+      // Sin Europcar no son los datos de este teléfono: nada que cuadrar. Desde el estado del 30 de noviembre, manda ese.
+      if (!db.cuentas.some((c) => c.id === 'TC-BOLI') || !europcar() || hoyLocal() >= ESTADO_BOLI_NOV.hasta) return { estado: 'nada' };
       const r = PASOS_BOLI_NOV.map((p) => ({ paso: p, ...p.revisar() }));
       if (!r.some((x) => x.estado === 'aplicar')) {
         return { estado: 'ya', titulo: 'Bolivariano igual que el banco al 15 de noviembre', texto: 'ya coincide con el banco: no se toca' };
@@ -16091,6 +16141,39 @@ function sobranPichNov() {
   const de = (fecha, monto, re) => db.gastosTarjeta.find((g) => g.tarjeta === PI && g.tipo === 'Corriente'
     && String(g.fecha).slice(0, 10) === fecha && centavo(g.monto_total, monto) && re.test(plano(g.detalle)));
   return { repetida: de('2026-11-20', 10.23, /p[re]{2}t?r?oecuador|petroecuador/), pedidos: de('2026-11-24', 11.26, /pedidos/) };
+}
+
+/* --- Bolivariano, estado del 30 de noviembre: qué hacer en este teléfono -- */
+function planBoliNov() {
+  const est = ESTADO_BOLI_NOV;
+  const r = revisarContraBanco(est);
+  const primera = (t) => plano(t).split(/[^a-z0-9]+/).find((w) => w.length >= 3 && !RUIDO_CAT.has(w)) || '';
+  const dias = (a, b) => Math.abs(new Date(String(a).slice(0, 10)) - new Date(String(b).slice(0, 10))) / 864e5;
+  const quitar = db.gastosTarjeta.find((g) => g.id === ID_DIF_BOLI) || null;
+  // Pedidos ya de $11,26, la que vino de Pichincha con fecha del 24: en el banco es del 19.
+  const fecha = db.gastosTarjeta.find((g) => g.tarjeta === 'TC-BOLI' && g.tipo === 'Corriente' && /pedidos/i.test(g.detalle || '')
+    && centavo(g.monto_total, 11.26) && String(g.fecha).slice(0, 10) === '2026-11-24') || null;
+  let faltan = r.faltan.filter((f) => f.tipo === 'compra' && !(fecha && f.fecha === '2026-11-19' && centavo(f.monto, 11.26)));
+  let sobran = r.sobran.filter((x) => x.gasto?.id !== quitar?.id && x.gasto?.id !== fecha?.id);
+  // Una que falta y una que sobra del mismo sitio y el mismo día son la misma con otro importe (Medí city).
+  const importes = r.difImporte.filter((x) => !x.cuota && x.gasto?.tipo === 'Corriente' && Math.abs(x.dif) <= 0.25)
+    .map((x) => ({ gasto: x.gasto, monto: x.banco.monto }));
+  faltan = faltan.filter((f) => {
+    const par = sobran.find((x) => x.gasto?.tipo === 'Corriente' && dias(x.gasto.fecha, f.fecha) <= 1 && primera(x.gasto.detalle) && primera(x.gasto.detalle) === primera(f.detalle));
+    if (!par) return true;
+    importes.push({ gasto: par.gasto, monto: f.monto });
+    sobran = sobran.filter((x) => x !== par);
+    return false;
+  });
+  const vistas = new Map();
+  const apuntar = faltan.map((f) => {
+    const clave = `${f.fecha}|${f.monto}|${f.detalle}`;
+    const n = vistas.get(clave) || 0;
+    vistas.set(clave, n + 1);
+    const i = est.compras.map((b, k) => (`${b.fecha}|${b.monto}|${b.detalle}` === clave ? k : -1)).filter((k) => k >= 0)[n];
+    return { ...f, id: `AJ-BOLI-2026-11-${f.fecha}-${Math.round(f.monto * 100)}-${i}`, detalle: f.detalle.replace(/\s*\(.*\)$/, ''), categoria: categoriaParecida(f.detalle) };
+  }).filter((x) => !db.gastosTarjeta.some((g) => g.id === x.id));
+  return { quitar, fecha, importes, apuntar, mover: r.otroMes, cuotas: r.difImporte.filter((x) => x.cuota), sobran };
 }
 
 const REFI_ULTIMA = 29.04;
@@ -16540,7 +16623,34 @@ const ESTADO_PICH_DIC = {
     ['Dif con internacional online 11/12', 173.34], ['Dif con nacional online 3/3', 29.03],
   ].map(([detalle, monto, total]) => ({ fecha: '2026-12-03', detalle, monto, total })),
 };
-const ESTADOS_DE_CUENTA = [ESTADO_PICH_SEP, ESTADO_PICH_NOV, ESTADO_PICH_NOV_PARCIAL, ESTADO_PICH_DIC, ESTADO_BOLI_OCT, ESTADO_BOLI_NOV_PARCIAL];
+/*
+ * Bolivariano, estado de cuenta de noviembre de 2026 (31 oct – 30 nov,
+ * emitido el 30): $343,90 a pagar hasta el 15 de diciembre; cupo utilizado
+ * $806,88 al corte. Europcar: la compra ($111,04) menos lo que pasó a
+ * diferido ($111,00) más la 1/6 ($19,35, con su interés) = $19,39, como la
+ * tiene la app. La gasolina con su comisión ($0,23 con IVA) y las
+ * suscripciones con su IVA. Sustituye a los movimientos al 15 de noviembre.
+ */
+const ESTADO_BOLI_NOV = {
+  id: 'bolivariano-estado-2026-11', tarjeta: 'TC-BOLI', mes: '2026-11', desde: '2026-10-31', hasta: '2026-11-30',
+  corte: '30 nov', total: 343.90, utilizado: 806.88, cupo: 6000, notaCupo: 'al corte',
+  compras: [
+    ['2026-10-30', 'Tropi Burger', 10.99], ['2026-10-30', "Carl's Jr Manta", 10.99], ['2026-10-30', 'Sweet & Coffee', 16.50],
+    ['2026-10-31', 'Fybeca', 5.08], ['2026-11-01', 'Difare', 2.90], ['2026-11-01', 'Taco Bell', 7.98], ['2026-11-01', 'Medi Quito Moscu', 9.65],
+    ['2026-11-01', 'Restadio', 7.54], ['2026-11-02', 'Cabañas del Lago Marina', 6.50], ['2026-11-02', '227 Italy', 7.08],
+    ['2026-11-03', 'Amazonia Checkin', 13.67], ['2026-11-04', 'Estación de servicios Roj (+ comisión $0,23)', 10.23],
+    ['2026-11-04', 'Megamaxi Mall del Pacífico', 16.14], ['2026-11-06', 'Contribución Solca', 0.20], ['2026-11-08', 'PedidosYa', 21.78],
+    ['2026-11-11', 'Contribución Solca', 0.28], ['2026-11-13', 'PedidosYa ($6,08 + propina $0,39)', 6.47], ['2026-11-16', 'PedidosYa', 11.17],
+    ['2026-11-18', 'PedidosYa', 14.98], ['2026-11-19', 'PedidosYa', 11.26], ['2026-11-24', 'PedidosYa', 13.68], ['2026-11-24', 'PedidosYa', 9.69],
+    ['2026-11-28', 'Santa Martha', 5.00], ['2026-11-29', 'PedidosYa', 21.88],
+  ].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
+  cuotas: [
+    ['Anthropic ($20 + IVA $3)', 23.00], ['Apple ($5,99 + IVA $0,90)', 6.89], ['Smart Fit Pacífico, diferido 6/12', 30.00],
+    ['Europcar 1/6 ($19,35 + $0,04 que no se difirió)', 19.39, 116.14], ['Disney Plus ($16,99 + IVA $2,55)', 19.54],
+    ['Apple.com/bill, la nube ($2,99 + IVA $0,45)', 3.44],
+  ].map(([detalle, monto, total]) => ({ fecha: '2026-11-30', detalle, monto, total })),
+};
+const ESTADOS_DE_CUENTA = [ESTADO_PICH_SEP, ESTADO_PICH_NOV, ESTADO_PICH_NOV_PARCIAL, ESTADO_PICH_DIC, ESTADO_BOLI_OCT, ESTADO_BOLI_NOV_PARCIAL, ESTADO_BOLI_NOV];
 
 // Un estado de cuenta vale desde su última fecha: antes, el banco aún no lo había dado.
 const yaEmitido = (e) => e.hasta <= hoyLocal();
