@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-14zVhhmtmLrN/w2u+GxpeUGWe/5vIAsrOQBmncX8yh4='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Ls6rikEt8ZK1PQyl/sOGFI0+pv8Tubm3eSNCo6R/VRU='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4388,7 +4388,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = 'f60a5f425b';
+window.__VERSION_APP__ = 'aaf310812c';
 
 M["cerradura"] = (function () {
 /**
@@ -15843,9 +15843,15 @@ function cupoContraBanco(est, et = estadoTarjeta(est.tarjeta)) {
   const suma = (l, f) => redondear(l.reduce((t, x) => t + f(x), 0));
   const gastos = new Map(db.gastosTarjeta.map((g) => [g.id, g]));
   const nuevas = db.gastosTarjeta.filter((g) => g.tarjeta === est.tarjeta && g.tipo !== 'Recurrente' && String(g.fecha).slice(0, 10) > est.hasta);
+  /*
+   * Las suscripciones que se cobran después de la fecha del banco. Del mismo
+   * mes solo si el banco habló a mitad de ese mes (Bolivariano al 15): con el
+   * corte ya en el mes siguiente (Pichincha, el 3), todo el mes está dentro.
+   */
   const diaHasta = Number(est.hasta.slice(8, 10));
+  const mitadDeMes = est.hasta.slice(0, 7) === est.mes;
   const fijos = et.cuentan.filter((c) => gastos.get(c.gasto_id)?.tipo === 'Recurrente'
-    && (c.mes > est.mes || (c.mes === est.mes && diaDeCobro(gastos.get(c.gasto_id)) > diaHasta)));
+    && (c.mes > est.mes || (mitadDeMes && c.mes === est.mes && diaDeCobro(gastos.get(c.gasto_id)) > diaHasta)));
   const extra = est.cupoExtra || [];
   const pagado = pagoDeTarjeta(est.tarjeta, est.mes) ? est.total : 0;
   const sNuevas = suma(nuevas, (g) => Number(g.monto_total) || 0);
@@ -16244,6 +16250,13 @@ function revisarContraBanco(est = ESTADO_PICH_SEP) {
       totalBanco = redondear(totalBanco - b.monto + (cuota ? Number(cuota.monto) || 0 : 0));
       continue;
     }
+    /*
+     * ¿Es un cargo que la app tiene como suscripción? El seguro SDP sale en
+     * el banco como una compra más, y en la app es un cargo de cada mes.
+     */
+    const fijo = db.cuotas.find((c) => c.tarjeta === est.tarjeta && c.mes === MES && !usadas.has(c.gasto_id)
+      && gastos.get(c.gasto_id)?.tipo === 'Recurrente' && cent(c.monto) === cent(b.monto));
+    if (fijo) { usadas.add(fijo.gasto_id); continue; }
     faltan.push({ ...b, tipo: 'compra' });
   }
 
