@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-T8a2bxBeArqZEmnjleiwFcowglW+FN3gNwFMaPElW08='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-14zVhhmtmLrN/w2u+GxpeUGWe/5vIAsrOQBmncX8yh4='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4388,7 +4388,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = '9eb03707de';
+window.__VERSION_APP__ = 'f60a5f425b';
 
 M["cerradura"] = (function () {
 /**
@@ -15716,6 +15716,81 @@ const AJUSTES = [
   },
   {
     /*
+     * Pichincha igual que el estado de cuenta del 3 de diciembre (noviembre en
+     * la app). Mira este teléfono contra el banco y hace solo lo que falte:
+     * apunta las compras y cargos que no están, pasa a noviembre lo que esté
+     * en otro mes, deja la gasolina con su tarifa e IVA como la cobra el
+     * banco, Dacar y las demás cuotas como el banco, y el diferido nuevo de
+     * Bikeshop Manta. Lo que sobra no lo borra: lo dice.
+     */
+    id: 'pichincha-estado-2026-12',
+    revisar() {
+      // Antes del 3 de diciembre el banco aún no lo había dado.
+      if (!db.cuentas.some((c) => c.id === PI) || hoyLocal() < ESTADO_PICH_DIC.hasta) return { estado: 'nada' };
+      const p = planPichDic();
+      const n = p.apuntar.length + p.mover.length + p.importes.length + p.cuotas.length + (p.dacar ? 1 : 0) + (p.bikeshop ? 1 : 0) + p.despues.length;
+      if (!n) {
+        return p.sobran.length
+          ? { estado: 'aviso', titulo: 'Pichincha según el estado de cuenta del 3 de diciembre', texto: `Sobran ${p.sobran.length}: «Contra el estado de cuenta» dice cuáles.` }
+          : { estado: 'ya', titulo: 'Pichincha según el estado de cuenta del 3 de diciembre', texto: 'ya coincide: no se toca' };
+      }
+      const li = (t) => `<li class="aplicar">${t}</li>`;
+      return {
+        estado: 'aplicar',
+        titulo: 'Pichincha según el estado de cuenta del 3 de diciembre',
+        texto: `<ul class="ajustes-pasos">
+          ${p.apuntar.length ? li(`Se apuntan ${p.apuntar.length} ${p.apuntar.length === 1 ? 'compra o cargo que falta' : 'compras y cargos que faltan'}
+            (<strong>${money(redondear(p.apuntar.reduce((t, x) => t + x.monto, 0)))}</strong>):
+            ${p.apuntar.map((x) => `${esc(x.detalle)} ${money(x.monto)} <small>(${esc(textoFecha(x.fecha).replace(/ de \d{4}$/, ''))}, ${esc(x.categoria || 'sin categoría')})</small>`).join('; ')}`) : ''}
+          ${p.mover.length ? li(`Pasan a noviembre, que es donde los cobra el banco: ${p.mover.map((x) => `${esc(x.gasto.detalle)} ${money(x.gasto.monto_total)}`).join('; ')}`) : ''}
+          ${p.importes.length ? li(`Con el importe del banco: ${p.importes.map((x) => `${esc(x.gasto.detalle)} ${money(x.app)} → ${money(x.banco.monto)}`).join('; ')}`) : ''}
+          ${p.dacar ? li(`Dacar: 6 cuotas como el banco, $54,54 y cinco de $54,56 ($327,34)`) : ''}
+          ${p.cuotas.length ? li(`Cuotas como el banco: ${p.cuotas.map((x) => `${esc(x.gasto.detalle)} ${money(x.app)} → ${money(x.banco.monto)}`).join('; ')}`) : ''}
+          ${p.bikeshop ? li(`Diferido nuevo: <strong>Bikeshop Manta</strong>, $24,21 y cinco de $24,20 ($145,21) desde noviembre, en «${esc(p.bikeshop.categoria || 'sin categoría')}»`) : ''}
+          ${p.despues.length ? li(`Después del corte, en diciembre: ${p.despues.map((x) => `${esc(x.detalle)} ${money(x.monto)} <small>(${esc(textoFecha(x.fecha).replace(/ de \d{4}$/, ''))}, ${esc(x.categoria || 'sin categoría')})</small>`).join('; ')}`) : ''}
+          </ul>${p.sobran.length ? `<p class="pista">Además sobran ${p.sobran.length} que el banco no tiene: no se tocan; «Contra el estado de cuenta» dice cuáles.</p>` : ''}
+          <p class="pista">Las categorías salen de tus gastos anteriores en el mismo sitio; las puedes cambiar con «Corregir».</p>`,
+      };
+    },
+    aplicar() {
+      const p = planPichDic();
+      p.apuntar.forEach((x) => {
+        if (db.gastosTarjeta.some((g) => g.id === x.id)) return;
+        registrarGastoTarjeta({
+          id: x.id, fecha: x.fecha, tarjeta: PI, usuario: 'J', detalle: x.detalle, categoria: x.categoria,
+          proposito: 'Estado de cuenta del 3 dic', tipo: 'Corriente', cuotas: 1, montoTotal: x.monto, mesInicio: ESTADO_PICH_DIC.mes,
+        });
+      });
+      p.mover.forEach((x) => pasarAlMesDelEstado(x.gasto, ESTADO_PICH_DIC));
+      p.importes.forEach((x) => {
+        cuotasDe(x.gasto.id).forEach((c) => upsert('cuotas', { ...c, monto: x.banco.monto }));
+        upsert('gastosTarjeta', { ...x.gasto, monto_total: x.banco.monto });
+      });
+      if (p.dacar) {
+        const montos = [54.54, 54.56, 54.56, 54.56, 54.56, 54.56];
+        cuotasDe(p.dacar.id).sort((a, b) => a.n_cuota - b.n_cuota).forEach((c, i) => { if (i < 6) upsert('cuotas', { ...c, monto: montos[i] }); });
+        upsert('gastosTarjeta', { ...p.dacar, monto_total: 327.34 });
+      }
+      p.cuotas.forEach((x) => igualarCuotaAlBanco(x));
+      if (p.bikeshop && !db.gastosTarjeta.some((g) => g.id === 'AJ-PICH-BIKESHOP-2026-11')) {
+        registrarGastoTarjeta({
+          id: 'AJ-PICH-BIKESHOP-2026-11', fecha: '2026-11-30', tarjeta: PI, usuario: 'J', detalle: 'Bikeshop Manta', categoria: p.bikeshop.categoria,
+          proposito: 'Diferido a 6 meses (estado de cuenta del 3 dic)', tipo: 'Diferido', cuotas: 6, montoTotal: 145.21, mesInicio: ESTADO_PICH_DIC.mes,
+        });
+        // Como reparte el banco: los centavos que sobran, en la primera.
+        cuotasDe('AJ-PICH-BIKESHOP-2026-11').forEach((c) => upsert('cuotas', { ...c, monto: c.n_cuota === 1 ? 24.21 : 24.2 }));
+      }
+      p.despues.forEach((x) => {
+        if (db.gastosTarjeta.some((g) => g.id === x.id)) return;
+        registrarGastoTarjeta({
+          id: x.id, fecha: x.fecha, tarjeta: PI, usuario: 'J', detalle: x.detalle, categoria: x.categoria,
+          proposito: 'Después del corte del 3 dic', tipo: 'Corriente', cuotas: 1, montoTotal: x.monto, mesInicio: '2026-12',
+        });
+      });
+    },
+  },
+  {
+    /*
      * Bolivariano cuadrado con el banco al 15 de noviembre de 2026 (utilizado
      * $670,25). Cada paso mira cómo está este teléfono y hace solo lo que falte:
      *  1. Europcar en 6 cuotas como el banco: $19,39 y cinco de $19,35.
@@ -15908,6 +15983,77 @@ const PASOS_BOLI_NOV = [
   },
 ];
 
+/* --- Pichincha, estado del 3 de diciembre: qué hacer en este teléfono ----- */
+
+const MAPA_CATEGORIAS = [
+  [/estaci|fuel|aeropetro|gasol|combustible/, ['Combustible', 'Gasolina']],
+  [/farmac|difare|gregorio|martha|fybeca/, ['Farmacia', 'Salud', 'Higiene y cuidado']],
+  [/comisariato|supermaxi|megamaxi|montero|almacen|tia\b/, ['Viveres']],
+  [/fullcarga|recarga/, ['Plan celular', 'Celular', 'Recargas', 'Telefonia']],
+  [/sdp|deuda protegida|seguro/, ['Seguro tarjeta', 'Seguros', 'Intereses bancarios']],
+  [/solca|contribuc/, ['Intereses bancarios']],
+  [/valdez|k193|tejedora|cafe|coffe/, ['Aperitivos', 'Bebidas', 'Restaurantes']],
+  [/baskin|pical|carl|burger|restaur|pizza|pedidos/, ['Restaurantes', 'Aperitivos']],
+  [/listo/, ['Aperitivos', 'Viveres']],
+  [/bike|deporte|fit/, ['Deporte y fitness', 'Gimnasio']],
+  [/pinto|prati|etafashion|ropa|zapat/, ['Ropa']],
+  [/autorepuesto|repuesto/, ['Repuestos', 'Mantenimiento']],
+];
+const RUIDO_CAT = new Set(['estacion', 'servicio', 'servicios', 'est', 'del', 'las', 'los', 'manta', 'mall', 'pacifico', 'tarifa', 'iva', 'plan', 'por', 'con']);
+/**
+ * La categoría de un gasto nuevo: la del último gasto parecido (mismo sitio),
+ * si no la que sugiere el nombre, y si no, ninguna. Solo categorías activas.
+ */
+function categoriaParecida(detalle) {
+  const activas = new Set(db.categorias.filter((c) => c.activa !== 'No' && (c.tipo || 'Gasto') === 'Gasto').map((c) => c.nombre));
+  const t = plano(detalle);
+  const palabras = t.split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !RUIDO_CAT.has(w));
+  const parecido = [...db.gastosTarjeta, ...db.gastosEfectivo]
+    .filter((g) => activas.has(g.categoria) && palabras.some((w) => plano(g.detalle).split(/[^a-z0-9]+/).includes(w)))
+    .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))[0];
+  if (parecido) return parecido.categoria;
+  const opcion = MAPA_CATEGORIAS.find(([re]) => re.test(t))?.[1].find((c) => activas.has(c));
+  return opcion || '';
+}
+/** Un id que dos teléfonos calculan igual para la misma línea del banco. */
+const idLinea = (b, i) => `AJ-PICH-2026-11-${b.fecha}-${Math.round(b.monto * 100)}-${i}`;
+
+function planPichDic() {
+  const est = ESTADO_PICH_DIC;
+  const r = revisarContraBanco(est);
+  // Dos líneas iguales (los dos SDP del 30) son dos gastos: cada una con su índice.
+  const vistas = new Map();
+  const apuntar = r.faltan.filter((f) => f.tipo === 'compra').map((f) => {
+    const clave = `${f.fecha}|${f.monto}|${f.detalle}`;
+    const n = vistas.get(clave) || 0;
+    vistas.set(clave, n + 1);
+    const i = est.compras.map((b, k) => (`${b.fecha}|${b.monto}|${b.detalle}` === clave ? k : -1)).filter((k) => k >= 0)[n];
+    return { ...f, id: idLinea(f, i), detalle: f.detalle.replace(/\s*\(\+ tarifa e IVA\)$/, ''), categoria: categoriaParecida(f.detalle) };
+  }).filter((x) => !db.gastosTarjeta.some((g) => g.id === x.id));
+  const importes = r.difImporte.filter((x) => !x.cuota && x.gasto?.tipo === 'Corriente' && Math.abs(x.dif) <= 0.25);
+  const cuotasDif = r.difImporte.filter((x) => x.cuota && !/dacar/i.test(x.gasto?.detalle || ''));
+  const dacar = db.gastosTarjeta.find((g) => g.tarjeta === PI && g.tipo === 'Diferido' && /dacar/i.test(g.detalle || '')
+    && Math.abs((Number(g.monto_total) || 0) - 327.34) <= 0.3 && cuotasDe(g.id).length === 6);
+  const dacarComoBanco = dacar && cuotasDe(dacar.id).sort((a, b) => a.n_cuota - b.n_cuota)
+    .every((c, i) => centavo(c.monto, i === 0 ? 54.54 : 54.56));
+  const faltaBike = r.faltan.some((f) => f.tipo === 'cuota' && /bikeshop/i.test(f.detalle))
+    && !db.gastosTarjeta.some((g) => g.tarjeta === PI && /bike/i.test(g.detalle || ''));
+  return {
+    apuntar,
+    mover: r.otroMes,
+    importes,
+    cuotas: cuotasDif,
+    dacar: dacar && !dacarComoBanco ? dacar : null,
+    bikeshop: faltaBike ? { categoria: categoriaParecida('Bikeshop Manta') } : null,
+    // Lo de después del corte, si no está: en diciembre.
+    despues: (est.despues || []).filter((x) => !db.gastosTarjeta.some((g) => g.tarjeta === PI && g.tipo === 'Corriente'
+      && centavo(g.monto_total, x.monto) && Math.abs(new Date(String(g.fecha).slice(0, 10)) - new Date(x.fecha)) <= 3 * 864e5))
+      .map((x, i) => ({ ...x, id: `AJ-PICH-2026-12-${x.fecha}-${Math.round(x.monto * 100)}-${i}`, categoria: categoriaParecida(x.detalle) }))
+      .filter((x) => !db.gastosTarjeta.some((g) => g.id === x.id)),
+    sobran: r.sobran.filter((x) => !(x.gasto?.id === dacar?.id)),
+  };
+}
+
 const REFI_ULTIMA = 29.04;
 /** La 3/3 de la refinanciación de Pichincha (noviembre), si está apuntada en 3 cuotas desde septiembre. */
 function ultimaCuotaRefi() {
@@ -16036,7 +16182,9 @@ function revisarContraBanco(est = ESTADO_PICH_SEP) {
   // 1. Las compras del banco contra las compras de un pago de la app.
   const app = db.gastosTarjeta.filter((g) => (g.tarjeta === est.tarjeta || g === pedidoYa) && g.tipo === 'Corriente'
     && String(g.fecha).slice(0, 10) >= dia(est.desde, -7) && String(g.fecha).slice(0, 10) <= est.hasta)
-    .map((g) => ({ id: g.id, gasto: g, fecha: String(g.fecha).slice(0, 10), monto: Number(g.monto_total) || 0 }));
+    .map((g) => ({ id: g.id, gasto: g, fecha: String(g.fecha).slice(0, 10), monto: Number(g.monto_total) || 0 }))
+    // Las compras de después del corte (en proceso el día del corte) no son de este estado de cuenta.
+    .filter((a) => !(est.despues || []).some((x) => cent(x.monto) === cent(a.monto) && Math.abs(new Date(x.fecha) - new Date(a.fecha)) <= 864e5));
   const usadas = new Set();
   const faltan = [];
   const otroMes = [];
@@ -16299,14 +16447,63 @@ const ESTADO_BOLI_OCT = {
     ['Apple.com/bill, la nube ($2,99 + IVA $0,45)', 3.44], ['Smart Fit Pacífico, diferido 5/12', 30.00],
   ].map(([detalle, monto]) => ({ fecha: '2026-10-30', detalle, monto })),
 };
-const ESTADOS_DE_CUENTA = [ESTADO_PICH_SEP, ESTADO_PICH_NOV, ESTADO_PICH_NOV_PARCIAL, ESTADO_BOLI_OCT, ESTADO_BOLI_NOV_PARCIAL];
+/*
+ * Pichincha, estado de cuenta del 3 de diciembre de 2026 (4 nov – 3 dic), el
+ * de noviembre en la app. Del banco: 29 compras y cargos ($776,96) y siete
+ * cuotas ($426,31), $1.203,27. Sustituye a los movimientos al 14 de noviembre.
+ *
+ * - La gasolina, con su tarifa ($0,20) y el IVA de la tarifa ($0,03), como
+ *   el resto de la app: $10,23.
+ * - Dacar ya no sale como compra: el banco la difirió, $54,54 la 1/6 (y
+ *   $54,56 las demás, $327,34).
+ * - Nuevos: el diferido de Bikeshop Manta ($145,21: $24,21 la 1/6 y $24,20
+ *   las demás, como reparte el banco), dos cobros del
+ *   seguro SDP ($2,98) y dos contribuciones Solca por los diferidos.
+ * - Lo comprado del 1 al 3 de diciembre va en este estado de cuenta: en la
+ *   app, en noviembre.
+ */
+const ESTADO_PICH_DIC = {
+  id: 'pichincha-estado-2026-12', tarjeta: PI, mes: '2026-11', desde: '2026-11-04', hasta: '2026-12-03',
+  corte: '3 dic', total: 1203.27,
+  /*
+   * El cupo, del banco el 5 de diciembre: $2.222,41 utilizado de $9.000. Es
+   * el estado ($1.203,27), lo que falta de los diferidos ($1.008,91) y Fuel
+   * Marina del 3 ($10,23, en proceso). Pinto Manta del 4 aún no estaba: la
+   * app lo suma como compra posterior al corte.
+   */
+  utilizado: 2222.41, cupo: 9000, notaCupo: 'con Fuel Marina del 3 de diciembre, en proceso',
+  // Compras después del corte (van en diciembre): no son de este estado de cuenta.
+  despues: [['2026-12-03', 'Fuel Marina', 10.23], ['2026-12-04', 'Pinto Manta', 28.09]].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
+  compras: [
+    ['2026-11-09', 'Estación de servicios Rum (+ tarifa e IVA)', 10.23], ['2026-11-10', 'Mi Comisariato', 335.16],
+    ['2026-11-11', 'Autorepuestos del Chino', 143.00], ['2026-11-12', 'K193 La Tejedora', 7.75], ['2026-11-12', 'Autorepuestos del Chino', 45.00],
+    ['2026-11-16', "Carl's Manta", 9.98], ['2026-11-17', 'Difare', 10.62], ['2026-11-17', 'Fuel Aeropuerto (+ tarifa e IVA)', 15.23],
+    ['2026-11-19', 'Juan Valdez La Tejedora', 21.78], ['2026-11-19', 'Listo Manta', 3.75], ['2026-11-20', 'Fullcarga', 12.20],
+    ['2026-11-23', 'K193 La Tejedora', 7.75], ['2026-11-23', 'Farmacias San Gregorio', 6.77], ['2026-11-24', 'Mi Comisariato', 11.63],
+    ['2026-11-25', 'K193 La Tejedora', 7.50], ['2026-11-25', 'Estación de servicio Pet (+ tarifa e IVA)', 10.23],
+    ['2026-11-26', 'Estación de servicios Rom (+ tarifa e IVA)', 10.23], ['2026-11-26', 'Estación de servicios Rom (+ tarifa e IVA)', 4.12],
+    ['2026-11-28', 'Fullcarga', 9.29], ['2026-11-30', 'Almacenes Montero', 2.54],
+    ['2026-11-30', 'SDP plan deuda protegida', 2.98], ['2026-11-30', 'SDP plan deuda protegida', 2.98],
+    ['2026-12-01', 'Est. de servicio Aeropetro (+ tarifa e IVA)', 10.23], ['2026-12-01', 'Pical Mall del Pacífico', 40.24],
+    ['2026-12-01', 'Baskin Robbins', 12.46], ['2026-12-02', 'Farmacia Santa Martha', 2.25], ['2026-12-03', 'K193 La Tejedora', 19.48],
+    ['2026-12-03', 'Contribución Solca por diferidos', 0.80], ['2026-12-03', 'Contribución Solca por diferidos', 0.78],
+  ].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
+  cuotas: [
+    ['Metalhierro 4/6', 74.76], ['Dacar Collision Center 1/6 (diferido de $327,34)', 54.54, 327.34], ['T Ventas 5/6', 14.95],
+    ['Autorepuestos del Chino 1/6 (diferido de $332,78)', 55.48, 332.78], ['Bikeshop Manta 1/6 (diferido nuevo de $145,21)', 24.21, 145.21],
+    ['Dif con internacional online 11/12', 173.34], ['Dif con nacional online 3/3', 29.03],
+  ].map(([detalle, monto, total]) => ({ fecha: '2026-12-03', detalle, monto, total })),
+};
+const ESTADOS_DE_CUENTA = [ESTADO_PICH_SEP, ESTADO_PICH_NOV, ESTADO_PICH_NOV_PARCIAL, ESTADO_PICH_DIC, ESTADO_BOLI_OCT, ESTADO_BOLI_NOV_PARCIAL];
 
 // Un estado de cuenta vale desde su última fecha: antes, el banco aún no lo había dado.
 const yaEmitido = (e) => e.hasta <= hoyLocal();
+// De los que valen, el más reciente: el estado de cuenta entero manda sobre los movimientos a media fecha.
+const masReciente = (lista) => [...lista].sort((a, b) => a.hasta.localeCompare(b.hasta)).at(-1) || null;
 /** El estado de cuenta conocido de una tarjeta y un mes de la app, si lo hay. */
-const estadoDeCuentaDe = (tarjeta, mes) => ESTADOS_DE_CUENTA.find((e) => e.tarjeta === tarjeta && e.mes === mes && yaEmitido(e)) || null;
+const estadoDeCuentaDe = (tarjeta, mes) => masReciente(ESTADOS_DE_CUENTA.filter((e) => e.tarjeta === tarjeta && e.mes === mes && yaEmitido(e)));
 /** El último estado de cuenta conocido de una tarjeta. */
-const ultimoEstadoDeCuenta = (tarjeta) => ESTADOS_DE_CUENTA.filter((e) => e.tarjeta === tarjeta && yaEmitido(e)).at(-1) || null;
+const ultimoEstadoDeCuenta = (tarjeta) => masReciente(ESTADOS_DE_CUENTA.filter((e) => e.tarjeta === tarjeta && yaEmitido(e)));
 
 /* La refinanciación (Dif con nacional online): 29,02 + 29,03 + 29,03 = 87,08. */
 const REFI_CUOTAS = [29.02, 29.03, 29.03];
