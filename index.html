@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Ls6rikEt8ZK1PQyl/sOGFI0+pv8Tubm3eSNCo6R/VRU='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/au+ib7waNq0Sr/9yegRBUIIMZTE01okRaKtSSvhO60='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4388,7 +4388,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = 'aaf310812c';
+window.__VERSION_APP__ = '19faa82513';
 
 M["cerradura"] = (function () {
 /**
@@ -15791,6 +15791,32 @@ const AJUSTES = [
   },
   {
     /*
+     * Lo que sobraba en noviembre de Pichincha frente al estado del 3 de
+     * diciembre, como lo dijo quien lo apuntó: Pretoecuador ($10,23, 20 nov)
+     * estaba repetida y se quita; Pedidos ya ($11,26, 24 nov) se pagó con la
+     * Bolivariano y pasa allá, en noviembre.
+     */
+    id: 'pichincha-sobran-2026-11',
+    revisar() {
+      const { repetida, pedidos } = sobranPichNov();
+      if (!repetida && !pedidos) return { estado: 'nada' };
+      return {
+        estado: 'aplicar',
+        titulo: 'Pichincha: lo que sobraba en noviembre',
+        texto: `<ul class="ajustes-pasos">
+          ${repetida ? `<li class="aplicar">Se quita <strong>${esc(repetida.detalle)}</strong> (${money(repetida.monto_total)}, 20 nov): está repetida.</li>` : ''}
+          ${pedidos ? `<li class="aplicar"><strong>${esc(pedidos.detalle)}</strong> (${money(pedidos.monto_total)}, 24 nov) pasa a la Bolivariano, en noviembre.</li>` : ''}
+          </ul>Con eso noviembre de Pichincha queda en $1.203,27, como el banco.`,
+      };
+    },
+    aplicar() {
+      const { repetida, pedidos } = sobranPichNov();
+      if (repetida) eliminar('gastosTarjeta', repetida.id);
+      if (pedidos) moverCompra(pedidos, '2026-11', 'TC-BOLI');
+    },
+  },
+  {
+    /*
      * Bolivariano cuadrado con el banco al 15 de noviembre de 2026 (utilizado
      * $670,25). Cada paso mira cómo está este teléfono y hace solo lo que falte:
      *  1. Europcar en 6 cuotas como el banco: $19,39 y cinco de $19,35.
@@ -16058,6 +16084,13 @@ function planPichDic() {
       .filter((x) => !db.gastosTarjeta.some((g) => g.id === x.id)),
     sobran: r.sobran.filter((x) => !(x.gasto?.id === dacar?.id)),
   };
+}
+
+/** Las dos líneas que sobraban en noviembre de Pichincha (ver «pichincha-sobran-2026-11»). */
+function sobranPichNov() {
+  const de = (fecha, monto, re) => db.gastosTarjeta.find((g) => g.tarjeta === PI && g.tipo === 'Corriente'
+    && String(g.fecha).slice(0, 10) === fecha && centavo(g.monto_total, monto) && re.test(plano(g.detalle)));
+  return { repetida: de('2026-11-20', 10.23, /p[re]{2}t?r?oecuador|petroecuador/), pedidos: de('2026-11-24', 11.26, /pedidos/) };
 }
 
 const REFI_ULTIMA = 29.04;
