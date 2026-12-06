@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-TogCB/O6lKKGGaBvqApUEOg4rrWzYuorsgCe9Vp7mF0='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kaF1z4m9lgdivcqW8dKVjbRfioveZDjQPXwdcMn2bBA='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4356,6 +4356,16 @@ dialog.ps-dialogo, dialog.ps-dialogo .modal-cab, dialog.ps-dialogo .modal-pie { 
 .guardado li.ok span { color: var(--ok-texto); background: color-mix(in srgb, var(--ok) 18%, transparent); }
 .guardado li.mal span { color: var(--alerta); background: color-mix(in srgb, var(--alerta) 18%, transparent); }
 
+/* Cuentas: el nombre lleva a sus movimientos; el estado de la cuenta, como en el banco. */
+.enlace-cuenta { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--borde-fuerte); text-underline-offset: 3px; }
+.enlace-cuenta:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; border-radius: 4px; }
+.cuentas-cuenta { margin-top: 6px; }
+.estado-cuenta-suma b.pos { color: var(--ok); }
+.estado-cuenta-suma b.neg { color: var(--critico); }
+.estado-cuenta-lista .meta { font-variant-numeric: tabular-nums; }
+.estado-cuenta-lista .monto { display: flex; flex-direction: column; align-items: flex-end; }
+.saldo-tras { font-size: 11px; font-weight: 500; color: var(--tinta-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
 </style>
 </head>
 <body>
@@ -4388,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = '1cff7e55b7';
+window.__VERSION_APP__ = 'e6bdca2e4d';
 
 M["cerradura"] = (function () {
 /**
@@ -6030,6 +6040,40 @@ function saldoCuenta(cuentaId, hasta = null) {
     }
   }
   return redondear(saldo);
+}
+
+/**
+ * Todo lo que mueve el saldo de una cuenta, en orden, con el saldo que deja
+ * cada línea: como la lista de «Saldos y movimientos» del banco. Las mismas
+ * fuentes que `saldoCuenta`, así que el último saldo es el de la cuenta.
+ *
+ * @returns {Array<{fecha: string, detalle: string, tipo: string, monto: number,
+ *   saldo: number, coleccion: string|null, id: string}>} del más antiguo al más reciente
+ */
+function movimientosDeCuenta(cuentaId) {
+  const c = db.cuentas.find((x) => x.id === cuentaId);
+  const nombre = (id) => db.cuentas.find((x) => x.id === id)?.nombre || id || '';
+  const filas = [];
+  const add = (fecha, detalle, tipo, monto, coleccion, id, ts) => {
+    const f = String(fecha || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(f) && Number(monto)) filas.push({ fecha: f, detalle, tipo, monto: redondear(Number(monto)), coleccion, id, ts: ts || 0 });
+  };
+  for (const i of db.ingresos) if (i.cuenta === cuentaId) add(i.fecha, i.concepto || 'Ingreso', 'Ingreso', Number(i.neto) || 0, 'ingresos', i.id, i._ts);
+  for (const g of db.gastosEfectivo) if (g.cuenta === cuentaId) add(g.fecha, g.detalle || g.categoria || 'Gasto', g.categoria || 'Gasto', -(Number(g.monto) || 0), 'gastosEfectivo', g.id, g._ts);
+  for (const m of db.movimientos) {
+    if (m.cuenta_origen === cuentaId) add(m.fecha, m.descripcion || (m.cuenta_destino ? `A ${nombre(m.cuenta_destino)}` : m.tipo), m.tipo, -(Number(m.monto) || 0), 'movimientos', m.id, m._ts);
+    if (m.cuenta_destino === cuentaId) add(m.fecha, m.descripcion || (m.cuenta_origen ? `De ${nombre(m.cuenta_origen)}` : m.tipo), m.tipo, Number(m.monto) || 0, 'movimientos', m.id, m._ts);
+  }
+  for (const p of db.inversiones) {
+    if (p.cuenta_origen === cuentaId) add(p.fecha_inicio, p.institucion || p.nombre || 'Inversión', 'Inversión', -(Number(p.capital) || 0), null, p.id, p._ts);
+    if (p.estado === 'Liquidada' && p.cuenta_destino === cuentaId) add(p.fecha_vencimiento, p.institucion || p.nombre || 'Inversión', 'Inversión liquidada', Number(p.valor_final) || 0, null, p.id, p._ts);
+  }
+  filas.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.ts - b.ts);
+  let saldo = Number(c?.saldo_inicial) || 0;
+  return filas.map((f) => {
+    saldo = redondear(saldo + f.monto);
+    return { ...f, saldo };
+  });
 }
 
 /** Lo que había en bancos y efectivo al cerrar un día. */
@@ -8240,7 +8284,7 @@ function yaApuntado({ fecha, monto, detalle, usuario, excluir = '' }) {
   return comprasComparables().find((x) => x.clave !== excluir && mismaCompra(nuevo, x)) || null;
 }
 
-return { CLAVE_NO_REPETIDOS, DESVIO_GRAVE, ES_FINANCIACION, HORMIGA, MANTENIMIENTOS, MESES_HABITO, NIVELES, NO_ES_INGRESO, PIEZAS, TOPES, aPagarAhora, acumuladoHistorico, ahorradoAl, añosDisponibles, buscarEnElCarro, buscarHistorial, calcularPoliza, clasificarMantenimiento, clasificarMantenimientos, claveEstadoCuenta, claveMes, comprobacionDelMes, comprometidoEnMes, comprometidoProximos, costoTipico, cuotaFrancesa, cuotaPendiente, detalleDeCategoria, detalleDeGastos, deudaTotalTarjetas, diaDeCobro, diasEntre, difMeses, diferidosVigentes, dondeRecortar, entreRecargas, esFinanciacion, esIngresoReal, estadoMantenimientos, estadoTarjeta, eventosVehiculo, fechaAlKilometraje, fechaPagoCompra, fechaPagoMes, gastoDeMantenimiento, gastoHormiga, gastosEnMeses, guardarNivel, guardarPlanMantenimiento, hormigaPorCategoria, hoyLocal, ingresoDelMes, intervalosReales, isoLocal, kmEnFecha, kmEstimadoEnFecha, kmPorMes, lecturasParaMedir, lecturasRevisadas, marcarNoRepetidos, matrizCategoriaMes, mesActual, mesDeFacturacion, mesesConDatos, money, moneyCorto, moneyHTML, nivelDe, nivelEsMio, nombreMes, odometroHoy, otrosArreglos, pagoDeTarjeta, pagoDelMes, patrimonioNeto, planesMantenimiento, planificarCuotas, porDiferir, posiblesRepetidos, presupuestoVsReal, rangoMeses, realismoDeTopes, recorridoCombustible, recorridosQueNoEncajan, redondear, rendimientoProyectado, repartirCuotas, saldoCuenta, saldoDeCapital, serieMensual, sumarDias, sumarMeses, textoCorte, textoFecha, topesDelMes, totalAhorrado, totalInvertido, totalPorCategoria, totalPorDiferir, totalPorUsuario, trabajosDe, umbralAviso, yaApuntado };
+return { CLAVE_NO_REPETIDOS, DESVIO_GRAVE, ES_FINANCIACION, HORMIGA, MANTENIMIENTOS, MESES_HABITO, NIVELES, NO_ES_INGRESO, PIEZAS, TOPES, aPagarAhora, acumuladoHistorico, ahorradoAl, añosDisponibles, buscarEnElCarro, buscarHistorial, calcularPoliza, clasificarMantenimiento, clasificarMantenimientos, claveEstadoCuenta, claveMes, comprobacionDelMes, comprometidoEnMes, comprometidoProximos, costoTipico, cuotaFrancesa, cuotaPendiente, detalleDeCategoria, detalleDeGastos, deudaTotalTarjetas, diaDeCobro, diasEntre, difMeses, diferidosVigentes, dondeRecortar, entreRecargas, esFinanciacion, esIngresoReal, estadoMantenimientos, estadoTarjeta, eventosVehiculo, fechaAlKilometraje, fechaPagoCompra, fechaPagoMes, gastoDeMantenimiento, gastoHormiga, gastosEnMeses, guardarNivel, guardarPlanMantenimiento, hormigaPorCategoria, hoyLocal, ingresoDelMes, intervalosReales, isoLocal, kmEnFecha, kmEstimadoEnFecha, kmPorMes, lecturasParaMedir, lecturasRevisadas, marcarNoRepetidos, matrizCategoriaMes, mesActual, mesDeFacturacion, mesesConDatos, money, moneyCorto, moneyHTML, movimientosDeCuenta, nivelDe, nivelEsMio, nombreMes, odometroHoy, otrosArreglos, pagoDeTarjeta, pagoDelMes, patrimonioNeto, planesMantenimiento, planificarCuotas, porDiferir, posiblesRepetidos, presupuestoVsReal, rangoMeses, realismoDeTopes, recorridoCombustible, recorridosQueNoEncajan, redondear, rendimientoProyectado, repartirCuotas, saldoCuenta, saldoDeCapital, serieMensual, sumarDias, sumarMeses, textoCorte, textoFecha, topesDelMes, totalAhorrado, totalInvertido, totalPorCategoria, totalPorDiferir, totalPorUsuario, trabajosDe, umbralAviso, yaApuntado };
 })();
 
 M["charts"] = (function () {
@@ -18867,7 +18911,7 @@ M["views/cuentas"] = (function () {
 /** Vista «Cuentas»: saldos reales de banco y efectivo, y sus movimientos. */
 
 const {db, cuentasBancarias, eliminar, upsert, cuenta} = M["store"];
-const {money, moneyHTML, saldoCuenta, totalAhorrado, claveMes, nombreMes, redondear, rangoMeses, mesActual, sumarMeses, ingresoDelMes, esIngresoReal, ahorradoAl, hoyLocal} = M["calc"];
+const {money, moneyHTML, saldoCuenta, totalAhorrado, claveMes, nombreMes, redondear, rangoMeses, mesActual, sumarMeses, ingresoDelMes, esIngresoReal, ahorradoAl, hoyLocal, movimientosDeCuenta, textoFecha} = M["calc"];
 const {linea, alRedimensionar} = M["charts"];
 const {esc, $, $$, confirmar, modal, brindis, aNumero, marcaNota, notaTexto, segmentado, centrarElegido} = M["ui"];
 const {formMovimiento, formIngreso, formGastoEfectivo} = M["forms"];
@@ -18876,6 +18920,8 @@ const {formMovimiento, formIngreso, formGastoEfectivo} = M["forms"];
  * corregir o borrar un registro sin volver al mes en curso. '' es «Todos».
  */
 let mesListas = null;
+/* La cuenta de las listas: '' son todas. Con una, sale su estado como en el banco. */
+let cuentaListas = '';
 
 /*
  * Los meses que se pueden elegir: el actual y los anteriores que tengan algo
@@ -18921,7 +18967,8 @@ function render(raiz) {
     return `
         <li>
           <div class="principal">
-            <div class="titulo">${esc(c.nombre)}</div>
+            <button type="button" class="titulo enlace-cuenta" data-ver-cuenta="${esc(c.id)}"
+                    title="Ver sus movimientos">${esc(c.nombre)}</button>
             <div class="meta">${esc(c.tipo)}${c.banco ? ` · ${esc(c.banco)}` : ''} ·
               saldo inicial ${money(c.saldo_inicial)}</div>
           </div>
@@ -18940,6 +18987,12 @@ function render(raiz) {
       <span class="pista">Ver el mes</span>
       <div id="seg-mes-cuentas" class="barra-meses-seg"></div>
     </div>
+    <div class="barra-accion barra-meses cuentas-cuenta">
+      <span class="pista">Cuenta</span>
+      <div id="seg-cuenta-cuentas" class="barra-meses-seg"></div>
+    </div>
+
+    <section class="tarjeta" id="estado-cuenta" hidden></section>
 
     <section class="tarjeta">
       <header><h2>Ingresos registrados</h2>
@@ -18956,13 +19009,13 @@ function render(raiz) {
       <div id="lista-ingresos"></div>
     </section>
 
-    <section class="tarjeta">
+    <section class="tarjeta" id="tj-efectivo">
       <header><h2>Gastos en efectivo / débito</h2>
         <button class="btn pequeno" id="btn-efectivo">+ Gasto en efectivo</button></header>
       <div id="lista-efectivo"></div>
     </section>
 
-    <section class="tarjeta">
+    <section class="tarjeta" id="tj-movs">
       <header><h2>Movimientos y transacciones</h2></header>
       <div id="lista-movs"></div>
     </section>`;
@@ -19017,7 +19070,72 @@ function render(raiz) {
   );
   $('#seg-mes-cuentas', raiz).appendChild(barraMes);
   centrarElegido(barraMes);
+
+  // La cuenta: «Todas» o una, como en la app del banco.
+  if (cuentaListas && !cuentas.some((c) => c.id === cuentaListas)) cuentaListas = '';
+  const barraCuenta = segmentado(
+    [{ valor: '', texto: 'Todas' }, ...cuentas.map((c) => ({ valor: c.id, texto: c.nombre.replace(/^Banco (del )?/, '') }))],
+    cuentaListas,
+    (v) => { cuentaListas = v; pintarListas(raiz); },
+  );
+  $('#seg-cuenta-cuentas', raiz).appendChild(barraCuenta);
+  centrarElegido(barraCuenta);
+  // Tocar el nombre de una cuenta la elige y lleva a sus movimientos.
+  $$('[data-ver-cuenta]', raiz).forEach((b) => b.addEventListener('click', () => {
+    $(`#seg-cuenta-cuentas button[value="${b.dataset.verCuenta}"]`, raiz)?.click();
+    $('#estado-cuenta', raiz)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  }));
   pintarListas(raiz);
+}
+
+/** El día anterior a una fecha ISO. */
+const diaAntes = (iso) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); };
+
+/*
+ * El estado de una cuenta en el mes elegido, como en el banco: con qué saldo
+ * empezó, lo que entró, lo que salió y con cuánto quedó; y cada línea con el
+ * saldo que dejó, de la más reciente a la más antigua. Es lo que se pone al
+ * lado de «Saldos y movimientos» del banco para cuadrar.
+ */
+function pintarEstadoCuenta(raiz) {
+  const caja = $('#estado-cuenta', raiz);
+  const c = cuentaListas && db.cuentas.find((x) => x.id === cuentaListas);
+  caja.hidden = !c;
+  $('#tj-efectivo', raiz).hidden = Boolean(c);
+  $('#tj-movs', raiz).hidden = Boolean(c);
+  if (!c) { caja.innerHTML = ''; return; }
+  const todas = movimientosDeCuenta(c.id);
+  const hoy = hoyLocal();
+  const mes = mesListas;
+  const filas = (mes ? todas.filter((f) => f.fecha.slice(0, 7) === mes) : todas).slice().reverse();
+  const inicio = mes ? saldoCuenta(c.id, diaAntes(`${mes}-01`)) : (Number(c.saldo_inicial) || 0);
+  const entra = redondear(filas.filter((f) => f.monto > 0).reduce((t, f) => t + f.monto, 0));
+  const sale = redondear(filas.filter((f) => f.monto < 0).reduce((t, f) => t - f.monto, 0));
+  const fin = redondear(inicio + entra - sale);
+  const cierre = !mes || mes === hoy.slice(0, 7) ? 'hoy' : `al ${textoFecha(diaAntes(`${sumarMeses(mes, 1)}-01`))}`;
+  const visibles = mes ? filas : filas.slice(0, 60);
+  caja.innerHTML = `
+    <header><h2>${esc(c.nombre)}</h2><span class="pista">${esc(mes ? nombreMes(mes) : 'Desde el principio')}</span></header>
+    <ul class="cuadre-suma estado-cuenta-suma">
+      <li><span>Saldo ${mes ? `al empezar ${esc(nombreMes(mes).toLowerCase())}` : 'inicial'}</span><b>${money(inicio)}</b></li>
+      <li><span>Entró (${filas.filter((f) => f.monto > 0).length})</span><b class="pos">+ ${money(entra)}</b></li>
+      <li><span>Salió (${filas.filter((f) => f.monto < 0).length})</span><b class="neg">− ${money(sale)}</b></li>
+      <li class="total"><span>Saldo ${esc(cierre)}</span><b>${money(fin)}</b></li>
+    </ul>
+    ${visibles.length ? `<ul class="lista estado-cuenta-lista">${visibles.map((f) => `
+      <li class="con-acciones fila-plana">
+        <div class="principal">
+          <div class="titulo">${esc(f.detalle)}</div>
+          <div class="meta">${esc(textoFecha(f.fecha).replace(/ de \d{4}$/, ''))} · ${esc(f.tipo)}</div>
+        </div>
+        <div class="monto ${f.monto < 0 ? 'neg' : 'pos'}">${f.monto < 0 ? '−' : '+'} ${money(Math.abs(f.monto))}
+          <small class="saldo-tras">saldo ${money(f.saldo)}</small></div>
+        ${f.coleccion ? `<div class="acciones">
+          <button class="btn pequeno" data-corregir="${esc(f.id)}" data-coleccion="${esc(f.coleccion)}">Corregir</button>
+          <button class="btn pequeno peligro" data-borrar="${esc(f.id)}" data-coleccion="${esc(f.coleccion)}" aria-label="Eliminar">✕</button>
+        </div>` : ''}
+      </li>`).join('')}</ul>` : `<p class="vacio">Sin movimientos ${mes ? `en ${esc(nombreMes(mes).toLowerCase())}` : ''}.</p>`}
+    ${!mes && filas.length > 60 ? `<p class="pista cuentas-suma">Los 60 más recientes de ${filas.length}. Elige un mes para ver los suyos.</p>` : ''}`;
 }
 
 /** Las tres listas, filtradas por el mes elegido, con su recuento y su suma. */
@@ -19029,7 +19147,7 @@ function pintarListas(raiz) {
       ${cuando} · <strong>${money(filas.filter(cuentan).reduce((s, f) => s + (Number(f[campo]) || 0), 0))}</strong>${
   texto ? ` ${texto}` : ''}</p>` : '');
 
-  const ingresos = db.ingresos.filter((i) => delMes(i.fecha, i.mes))
+  const ingresos = db.ingresos.filter((i) => delMes(i.fecha, i.mes) && (!cuentaListas || i.cuenta === cuentaListas))
     .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
   $('#lista-ingresos', raiz).innerHTML = listaSimple(
     ingresos,
@@ -19082,19 +19200,21 @@ function pintarListas(raiz) {
   ) + (mesListas ? recuento(movs, 'monto', 'movidos') : (movs.length > 40
     ? `<p class="pista cuentas-suma">Los 40 más recientes de ${movs.length}. Elige un mes para ver los suyos.</p>` : ''));
 
+  pintarEstadoCuenta(raiz);
+
   const FORMULARIOS = {
     ingresos: formIngreso,
     gastosEfectivo: formGastoEfectivo,
     movimientos: formMovimiento,
   };
-  $$('#lista-ingresos [data-corregir], #lista-efectivo [data-corregir], #lista-movs [data-corregir]', raiz)
+  $$('#lista-ingresos [data-corregir], #lista-efectivo [data-corregir], #lista-movs [data-corregir], #estado-cuenta [data-corregir]', raiz)
     .forEach((b) => b.addEventListener('click', () => {
       const col = b.dataset.coleccion;
       const fila = db[col].find((f) => f.id === b.dataset.corregir);
       if (fila) FORMULARIOS[col](() => render(raiz), fila);
     }));
 
-  $$('#lista-ingresos [data-borrar], #lista-efectivo [data-borrar], #lista-movs [data-borrar]', raiz)
+  $$('#lista-ingresos [data-borrar], #lista-efectivo [data-borrar], #lista-movs [data-borrar], #estado-cuenta [data-borrar]', raiz)
     .forEach((b) => b.addEventListener('click', () => {
       confirmar('¿Eliminar este registro?', () => {
         eliminar(b.dataset.coleccion, b.dataset.borrar);
