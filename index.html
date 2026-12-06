@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kaF1z4m9lgdivcqW8dKVjbRfioveZDjQPXwdcMn2bBA='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zdtKWsPYJgbyKV+k/20eaawLqfdj3dqn/hg+pfUKWpE='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = 'e6bdca2e4d';
+window.__VERSION_APP__ = 'ba1d0420ca';
 
 M["cerradura"] = (function () {
 /**
@@ -15266,7 +15266,7 @@ const {db, upsert, guardar, quitarCuotas, sepultar, eliminar} = M["store"];
 const {alCambiarSync, configurado, estadoSync} = M["sync"];
 const {registrarGastoTarjeta} = M["forms"];
 const {fijosManuales, borrarManual, compraQueLoCubre, recurrencias, estaExcluida, claveGasto, guardarAjuste, guardarManual} = M["plan"];
-const {money, nombreMes, sumarMeses, claveEstadoCuenta, redondear, esIngresoReal, textoFecha, hoyLocal, estadoTarjeta, pagoDeTarjeta, diaDeCobro, saldoDeCapital} = M["calc"];
+const {money, nombreMes, sumarMeses, claveEstadoCuenta, redondear, esIngresoReal, textoFecha, hoyLocal, estadoTarjeta, pagoDeTarjeta, diaDeCobro, saldoDeCapital, movimientosDeCuenta} = M["calc"];
 const {$, esc, modal, brindis} = M["ui"];
 const CLAVE = 'ajustes_hechos';
 /** Así lo escribe la gente —y así está en los datos—: «Anthropic» y «Antrhopic». */
@@ -15835,6 +15835,60 @@ const AJUSTES = [
   },
   {
     /*
+     * Banco del Pacífico 1 contra sus movimientos del 14 de noviembre al 9 de
+     * diciembre (ver ESTADO_PAC1): apunta lo que falta —sueldos, intereses,
+     * transferencias a Pacífico 2, Broadnet, comisiones— y deja las comisiones
+     * como las cobra el banco. Lo que sobra no lo borra: lo dice.
+     */
+    id: 'pacifico1-movimientos-2026-12',
+    revisar() {
+      if (!db.cuentas.some((c) => c.id === ESTADO_PAC1.cuenta) || hoyLocal() < ESTADO_PAC1.hasta) return { estado: 'nada' };
+      const p = planCuenta(ESTADO_PAC1);
+      const titulo = 'Banco del Pacífico 1 según el banco (14 nov – 9 dic)';
+      if (!p.apuntar.length && !p.importes.length) {
+        return p.sobran.length || p.pagos.length
+          ? { estado: 'aviso', titulo, texto: `Quedan ${p.sobran.length + p.pagos.length} por revisar: Cuentas → Pacífico 1 dice cuáles.` }
+          : { estado: 'ya', titulo, texto: 'ya coincide con el banco: no se toca' };
+      }
+      const suma = (l) => redondear(l.reduce((t, x) => t + x.monto, 0));
+      const li = (t) => `<li class="aplicar">${t}</li>`;
+      const linea = (x) => `${esc(x.detalle)} ${x.monto < 0 ? '−' : '+'}${money(Math.abs(x.monto))} <small>(${esc(textoFecha(x.fecha).replace(/ de \d{4}$/, ''))})</small>`;
+      return {
+        estado: 'aplicar',
+        titulo,
+        texto: `<ul class="ajustes-pasos">
+          ${p.apuntar.length ? li(`Se apuntan ${p.apuntar.length} que faltan (en total ${suma(p.apuntar) < 0 ? '−' : '+'}${money(Math.abs(suma(p.apuntar)))}): ${p.apuntar.map(linea).join('; ')}`) : ''}
+          ${p.importes.length ? li(`Comisiones como las cobra el banco: ${p.importes.map((x) => `${esc(x.app.detalle)} ${money(Math.abs(x.app.monto))} → ${money(Math.abs(x.banco.monto))} (${esc(textoFecha(x.banco.fecha).replace(/ de \d{4}$/, ''))})`).join('; ')}`) : ''}
+          </ul>
+          <p class="pista">Las transferencias a «1050692771» van como movimiento a Pacífico 2. ${p.sobran.length ? `Además hay ${p.sobran.length} en la app que el banco no tiene en esas fechas: no se tocan; Cuentas → Pacífico 1 dice cuáles.` : ''}</p>`,
+      };
+    },
+    aplicar() {
+      const est = ESTADO_PAC1;
+      const p = planCuenta(est);
+      p.apuntar.forEach((b) => {
+        const base = { id: b.id, fecha: b.fecha, notas: 'Banco del Pacífico 1, movimientos del banco' };
+        if (b.tipo === 'ingreso') {
+          upsert('ingresos', { ...base, mes: b.fecha.slice(0, 7), usuario: 'J', concepto: b.extra === 'Intereses' ? 'Intereses' : 'Sueldo', categoria: b.extra === 'Intereses' ? 'Rendimientos' : 'Sueldo',
+            bruto: b.monto, descuentos: 0, neto: b.monto, cuenta: est.cuenta });
+        } else if (b.tipo === 'entrada') {
+          upsert('movimientos', { ...base, tipo: 'Depósito', cuenta_origen: '', cuenta_destino: est.cuenta, monto: b.monto, descripcion: b.detalle, ref_id: '' });
+        } else if (b.tipo === 'propia') {
+          upsert('movimientos', { ...base, tipo: 'Transferencia', cuenta_origen: est.cuenta, cuenta_destino: db.cuentas.some((c) => c.id === b.extra) ? b.extra : '', monto: -b.monto, descripcion: b.detalle, ref_id: '' });
+        } else {
+          upsert('gastosEfectivo', { ...base, usuario: 'J', detalle: b.tipo === 'comision' ? 'Banco del pacífico' : b.detalle, proposito: b.tipo === 'comision' ? b.detalle : '',
+            categoria: b.categoria, monto: -b.monto, cuenta: est.cuenta, km: '' });
+        }
+      });
+      p.importes.forEach((x) => {
+        const col = x.app.coleccion;
+        const fila = col && db[col].find((f) => f.id === x.app.id);
+        if (fila && col === 'gastosEfectivo') upsert(col, { ...fila, monto: -x.banco.monto });
+      });
+    },
+  },
+  {
+    /*
      * Bolivariano igual que el estado de cuenta de noviembre ($343,90). Los
      * $0,93 «por identificar» eran Medí city ($9,65 en el banco, $8,75 en la
      * app) y la comisión de la gasolina con su IVA ($0,23, no $0,20): se
@@ -16123,6 +16177,7 @@ const MAPA_CATEGORIAS = [
   [/listo/, ['Aperitivos', 'Viveres']],
   [/bike|deporte|fit/, ['Deporte y fitness', 'Gimnasio']],
   [/pinto|prati|etafashion|ropa|zapat/, ['Ropa']],
+  [/broadnet|netlife|internet|cnt\b/, ['Internet', 'Servicios', 'Plan celular']],
   [/autorepuesto|repuesto/, ['Repuestos', 'Mantenimiento']],
 ];
 const RUIDO_CAT = new Set(['estacion', 'servicio', 'servicios', 'est', 'del', 'las', 'los', 'manta', 'mall', 'pacifico', 'tarifa', 'iva', 'plan', 'por', 'con']);
@@ -16218,6 +16273,84 @@ function planBoliNov() {
     return { ...f, id: `AJ-BOLI-2026-11-${f.fecha}-${Math.round(f.monto * 100)}-${i}`, detalle: f.detalle.replace(/\s*\(.*\)$/, ''), categoria: categoriaParecida(f.detalle) };
   }).filter((x) => !db.gastosTarjeta.some((g) => g.id === x.id));
   return { quitar, fecha, importes, apuntar, mover: r.otroMes, cuotas: r.difImporte.filter((x) => x.cuota), sobran };
+}
+
+/* --- Las cuentas contra el banco ------------------------------------------
+ *
+ * Como con las tarjetas: los movimientos del banco de un tramo de fechas,
+ * contra lo que la app tiene en esa cuenta (ingresos, gastos con débito,
+ * transferencias y pagos de tarjeta). Se emparejan por importe —con su signo—
+ * y fecha (tres días arriba o abajo); las comisiones de centavos, con hasta 3
+ * centavos de margen.
+ *
+ * Cada línea dice qué es (`tipo`), para apuntarla bien si falta:
+ *  - 'ingreso': un ingreso (sueldo, intereses), con su concepto y categoría;
+ *  - 'entrada': dinero que entra y no es ingreso (de un familiar, que sale después);
+ *  - 'propia':  a otra cuenta tuya (`a`);
+ *  - 'gasto':   un gasto con débito, con su categoría;
+ *  - 'comision': un cargo del banco (Intereses bancarios).
+ */
+
+/*
+ * Banco del Pacífico 1, «Saldos y movimientos» del 14 de noviembre al 9 de
+ * diciembre de 2026. «De 1050692771 – Avila Ruiz Jair…» es Pacífico 2: el 20
+ * de noviembre salen $70 a esa cuenta y de ella el mismo día (así lo tiene la
+ * app). Las transferencias a otros bancos cobran $0,36 + $0,05 = $0,41; el
+ * pago de la tarjeta, $0,34 + $0,05 = $0,39; los cargos de cada pocos días,
+ * $0,15 + $0,02 = $0,17.
+ */
+const ESTADO_PAC1 = {
+  id: 'pacifico1-movimientos-2026-12-09', cuenta: 'PACIFICO-1', desde: '2026-11-14', hasta: '2026-12-09',
+  lineas: [
+    ['2026-11-14', 'Pago TC Pichincha', -523.76, 'pago'], ['2026-11-14', 'Comisión pago de tarjeta', -0.39, 'comision'],
+    ['2026-11-14', 'Transferencia a Banco Guayaquil', -20.00, 'gasto'], ['2026-11-14', 'Comisión transferencia', -0.41, 'comision'],
+    ['2026-11-15', 'Transferencia a Banco Pichincha (559…100)', -92.00, 'gasto'], ['2026-11-15', 'Comisión transferencia', -0.41, 'comision'],
+    ['2026-11-15', 'Transferencia a Banco Pichincha (220…170)', -6.00, 'gasto'], ['2026-11-15', 'Comisión transferencia', -0.41, 'comision'],
+    ['2026-11-17', 'Cargo del banco (16 nov)', -0.17, 'comision'], ['2026-11-18', 'La Fabril', 671.86, 'ingreso', 'Sueldo'],
+    ['2026-11-19', 'Cargo del banco (18 nov)', -0.17, 'comision'], ['2026-11-20', 'A Pacífico 2', -70.00, 'propia', 'PACIFICO-2'],
+    ['2026-11-23', 'De Avila Martínez', 210.00, 'entrada'], ['2026-11-23', 'A Pacífico 2', -210.00, 'propia', 'PACIFICO-2'],
+    ['2026-11-23', 'Broadnet', -3.00, 'gasto'], ['2026-11-24', 'Cargo del banco (23 nov)', -0.17, 'comision'],
+    ['2026-11-26', 'A Pacífico 2', -10.00, 'propia', 'PACIFICO-2'], ['2026-11-27', 'La Fabril', 801.77, 'ingreso', 'Sueldo'],
+    ['2026-11-28', 'Cargo del banco (27 nov)', -0.17, 'comision'], ['2026-12-01', 'Intereses de la cuenta', 3.55, 'ingreso', 'Intereses'],
+    ['2026-12-01', 'A Pacífico 2', -25.00, 'propia', 'PACIFICO-2'],
+    ['2026-12-03', 'Transferencia a Banco Pichincha (479…000)', -30.00, 'gasto'], ['2026-12-03', 'Comisión transferencia', -0.41, 'comision'],
+    ['2026-12-03', 'Transferencia a Banco Pichincha (348…504)', -200.00, 'gasto'], ['2026-12-03', 'Comisión transferencia', -0.41, 'comision'],
+    ['2026-12-03', 'A Pacífico 2', -19.90, 'propia', 'PACIFICO-2'],
+    ['2026-12-09', 'Broadnet', -15.50, 'gasto'], ['2026-12-09', 'A Pacífico 2', -11.00, 'propia', 'PACIFICO-2'],
+  ].map(([fecha, detalle, monto, tipo, extra], i) => ({ fecha, detalle, monto, tipo, extra, i })),
+};
+const estadoDeCuentaBancaria = (cuentaId) => (cuentaId === ESTADO_PAC1.cuenta && hoyLocal() >= ESTADO_PAC1.hasta ? ESTADO_PAC1 : null);
+
+/** Las líneas del banco contra la app: las que faltan, las que sobran y las de otro importe. */
+function revisarCuentaContraBanco(est) {
+  const cent = (n) => Math.round((Number(n) || 0) * 100);
+  const dias = (a, b) => Math.abs(new Date(a) - new Date(b)) / 864e5;
+  const dia = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  const app = movimientosDeCuenta(est.cuenta).filter((f) => f.fecha >= dia(est.desde, -3) && f.fecha <= dia(est.hasta, 3));
+  const usadas = new Set();
+  const faltan = [];
+  const importes = [];
+  const clave = (f) => `${f.coleccion}:${f.id}:${f.monto}`;
+  for (const b of est.lineas) {
+    const libres = app.filter((a) => !usadas.has(clave(a)) && dias(a.fecha, b.fecha) <= 3).sort((x, y) => dias(x.fecha, b.fecha) - dias(y.fecha, b.fecha));
+    const una = libres.find((a) => cent(a.monto) === cent(b.monto));
+    if (una) { usadas.add(clave(una)); continue; }
+    const casi = Math.abs(b.monto) < 1 && libres.find((a) => a.monto < 0 === b.monto < 0 && Math.abs(a.monto) < 1 && Math.abs(a.monto - b.monto) <= 0.031);
+    if (casi) { usadas.add(clave(casi)); importes.push({ banco: b, app: casi }); continue; }
+    faltan.push(b);
+  }
+  const sobran = app.filter((a) => !usadas.has(clave(a)) && a.fecha >= est.desde && a.fecha <= est.hasta);
+  return { faltan, importes, sobran };
+}
+
+/** Lo que el ajuste haría con la cuenta: apuntar lo que falta y poner las comisiones como el banco. */
+function planCuenta(est) {
+  const r = revisarCuentaContraBanco(est);
+  const idDe = (b) => `AJ-${est.cuenta}-${b.fecha}-${Math.round(Math.abs(b.monto) * 100)}-${b.i}`;
+  const apuntar = r.faltan.filter((b) => b.tipo !== 'pago')
+    .map((b) => ({ ...b, id: idDe(b), categoria: b.tipo === 'comision' ? 'Intereses bancarios' : (b.tipo === 'gasto' ? categoriaParecida(b.detalle) : '') }))
+    .filter((b) => ![...db.gastosEfectivo, ...db.ingresos, ...db.movimientos].some((x) => x.id === b.id));
+  return { ...r, apuntar, pagos: r.faltan.filter((b) => b.tipo === 'pago') };
 }
 
 const REFI_ULTIMA = 29.04;
@@ -17274,7 +17407,7 @@ function ofrecerAlArrancar(alTerminar) {
   setTimeout(() => { dejar(); una(); }, 6000);
 }
 
-return { ajusteConCambios, aplicarAjuste, aplicarTodos, cuantosPendientes, cupoContraBanco, estadoDeCuentaDe, igualarCuotaAlBanco, ofrecerAjustes, ofrecerAlArrancar, ofrecerNuevos, pasarASeptiembre, pasarAlMesDelEstado, pendientes, revisarContraBanco, ultimoEstadoDeCuenta };
+return { ajusteConCambios, aplicarAjuste, aplicarTodos, cuantosPendientes, cupoContraBanco, estadoDeCuentaBancaria, estadoDeCuentaDe, igualarCuotaAlBanco, ofrecerAjustes, ofrecerAlArrancar, ofrecerNuevos, pasarASeptiembre, pasarAlMesDelEstado, pendientes, revisarContraBanco, revisarCuentaContraBanco, ultimoEstadoDeCuenta };
 })();
 
 M["pantalla_llave"] = (function () {
@@ -18915,6 +19048,7 @@ const {money, moneyHTML, saldoCuenta, totalAhorrado, claveMes, nombreMes, redond
 const {linea, alRedimensionar} = M["charts"];
 const {esc, $, $$, confirmar, modal, brindis, aNumero, marcaNota, notaTexto, segmentado, centrarElegido} = M["ui"];
 const {formMovimiento, formIngreso, formGastoEfectivo} = M["forms"];
+const {estadoDeCuentaBancaria, revisarCuentaContraBanco, ajusteConCambios, aplicarAjuste} = M["ajustes"];
 /*
  * El mes de las listas de abajo. Vive fuera de render para que sobreviva a
  * corregir o borrar un registro sin volver al mes en curso. '' es «Todos».
@@ -19135,7 +19269,36 @@ function pintarEstadoCuenta(raiz) {
           <button class="btn pequeno peligro" data-borrar="${esc(f.id)}" data-coleccion="${esc(f.coleccion)}" aria-label="Eliminar">✕</button>
         </div>` : ''}
       </li>`).join('')}</ul>` : `<p class="vacio">Sin movimientos ${mes ? `en ${esc(nombreMes(mes).toLowerCase())}` : ''}.</p>`}
-    ${!mes && filas.length > 60 ? `<p class="pista cuentas-suma">Los 60 más recientes de ${filas.length}. Elige un mes para ver los suyos.</p>` : ''}`;
+    ${!mes && filas.length > 60 ? `<p class="pista cuentas-suma">Los 60 más recientes de ${filas.length}. Elige un mes para ver los suyos.</p>` : ''}
+    ${contraElBanco(c)}`;
+  $('#cb-cuenta-ajuste', caja)?.addEventListener('click', () => {
+    aplicarAjuste('pacifico1-movimientos-2026-12');
+    render(raiz);
+  });
+}
+
+/*
+ * Lo que dicen los movimientos del banco de esta cuenta, si se tienen: qué
+ * falta en la app, qué sobra y qué comisión es de otro importe.
+ */
+function contraElBanco(c) {
+  const est = estadoDeCuentaBancaria(c.id);
+  if (!est) return '';
+  const r = revisarCuentaContraBanco(est);
+  const pendiente = ajusteConCambios('pacifico1-movimientos-2026-12');
+  const dia = (iso) => textoFecha(iso).replace(/ de \d{4}$/, '');
+  const fila = (detalle, fecha, monto) => `<li><span>${esc(detalle)}<small>${esc(dia(fecha))}</small></span><b>${monto < 0 ? '−' : '+'}${money(Math.abs(monto))}</b></li>`;
+  const nada = !r.faltan.length && !r.sobran.length && !r.importes.length;
+  return `
+    <div class="contra-banco-cuenta">
+      <p class="veh-sub">Contra el banco, del ${esc(dia(est.desde))} al ${esc(dia(est.hasta))}</p>
+      ${nada ? '<p class="pista">✓ Cada movimiento del banco está en la app, y la app no tiene ninguno de más.</p>' : ''}
+      ${pendiente ? `<div class="aviso alerta"><span class="icono">!</span><span class="crece">El ajuste con los movimientos del banco no está aplicado.</span>
+        <button type="button" class="btn pequeno primario" id="cb-cuenta-ajuste">Aplicar</button></div>` : ''}
+      ${r.faltan.length ? `<p class="pista">Faltan (en el banco, no en la app):</p><ul class="cuadre-items">${r.faltan.map((b) => fila(b.detalle, b.fecha, b.monto)).join('')}</ul>` : ''}
+      ${r.importes.length ? `<p class="pista">Comisiones de otro importe:</p><ul class="cuadre-items">${r.importes.map((x) => `<li><span>${esc(x.app.detalle)}<small>${esc(dia(x.banco.fecha))} · app ${money(Math.abs(x.app.monto))} · banco ${money(Math.abs(x.banco.monto))}</small></span><b>${money(Math.abs(x.banco.monto - x.app.monto))}</b></li>`).join('')}</ul>` : ''}
+      ${r.sobran.length ? `<p class="pista">Sobran (en la app, no en el banco en esas fechas): revísalos con «Corregir».</p><ul class="cuadre-items">${r.sobran.map((a) => fila(a.detalle, a.fecha, a.monto)).join('')}</ul>` : ''}
+    </div>`;
 }
 
 /** Las tres listas, filtradas por el mes elegido, con su recuento y su suma. */
