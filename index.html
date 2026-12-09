@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5h0lfjxd5nwzaOvlq4aQY0Qy7tgUT2ph2eNiS/nNoEg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-l14tOpiqXZm5BImmYZLF88CnSqCO7TX5h4ooDAEg8Qg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = '0a8ed89c20';
+window.__VERSION_APP__ = 'ad2c9e741a';
 
 M["cerradura"] = (function () {
 /**
@@ -15884,6 +15884,31 @@ const AJUSTES = [
   },
   {
     /*
+     * El seguro SDP de Pichincha ($2,98 al mes): el banco no lo cobró en el
+     * estado del 3 de noviembre (octubre en la app) y el 30 de noviembre
+     * cobró dos. La app lo tenía en octubre y, además, los dos de noviembre:
+     * uno de más. Se quita el de octubre, como Anthropic en septiembre; así
+     * octubre queda en $523,76, lo del banco, y noviembre sigue en $1.203,27.
+     */
+    id: 'pichincha-sdp-2026-10',
+    revisar() {
+      const p = planSdpOct();
+      if (!p) return { estado: 'nada' };
+      return {
+        estado: 'aplicar',
+        titulo: 'Pichincha: el seguro SDP de octubre',
+        texto: `El banco no cobró el seguro «${esc(p.gasto.detalle)}» en octubre (estado del 3 de noviembre) y el 30 de noviembre cobró
+          dos; la app ya tiene los dos en noviembre y además uno en octubre. Se quita el de octubre (<strong>${money(p.cuota.monto)}</strong>):
+          octubre queda en lo del banco, $523,76.`,
+      };
+    },
+    aplicar() {
+      const p = planSdpOct();
+      if (p) quitarCuotas(p.gasto.id, (c) => c === p.cuota);
+    },
+  },
+  {
+    /*
      * Bolivariano a la fecha, con los movimientos del banco al 7 de diciembre
      * (ver ESTADO_BOLI_DIC_PARCIAL): apunta lo que falte (o lo pasa a esta
      * tarjeta y a su fecha si se apuntó en otra o en otro día) y le pone a
@@ -16152,6 +16177,21 @@ function cupoContraBanco(est, et = estadoTarjeta(est.tarjeta)) {
   const sExtra = suma(extra, (x) => x.monto);
   const esperado = redondear(est.utilizado + sNuevas + sFijos + sExtra - pagado - pagadoPrevio);
   return { et, nuevas, sNuevas, fijos, sFijos, extra, pagado, pagadoPrevio, esperado, dif: redondear(et.utilizado - esperado) };
+}
+
+/**
+ * El SDP de octubre que sobra: solo si el estado del 3 de diciembre ya se ve
+ * (sus dos cobros del 30 están en noviembre en la app) y el del 3 de
+ * noviembre no tiene ningún SDP.
+ */
+function planSdpOct() {
+  if (hoyLocal() < ESTADO_PICH_DIC.hasta || ESTADO_PICH_NOV.compras.some((x) => /sdp|deuda protegida/i.test(x.detalle))) return null;
+  const sdp = db.gastosTarjeta.filter((g) => g.tarjeta === PI && /deuda protegida/i.test(g.detalle || ''));
+  const recurrente = sdp.find((g) => g.tipo === 'Recurrente');
+  const cuota = recurrente && cuotasDe(recurrente.id).find((c) => c.mes === ESTADO_PICH_NOV.mes && centavo(c.monto, 2.98));
+  if (!cuota) return null;
+  const enNov = sdp.flatMap((g) => cuotasDe(g.id)).filter((c) => c.mes === ESTADO_PICH_DIC.mes && centavo(c.monto, 2.98));
+  return enNov.length >= 2 ? { gasto: recurrente, cuota } : null;
 }
 
 /**
@@ -16707,24 +16747,35 @@ function revisarContraBanco(est = ESTADO_PICH_SEP) {
     && delPeriodo(gastos.get(c.gasto_id)))
     .map((c) => ({ c, g: gastos.get(c.gasto_id), monto: Number(c.monto) || 0 }));
   const cuotaLibre = sep.filter((x) => !usadas.has(x.c.gasto_id));
+  /*
+   * En tres vueltas, de lo más seguro a lo menos: primero todas las del
+   * importe exacto, luego las que son dos cuotas juntas y al final las de
+   * unos centavos de diferencia. Si no, una línea del banco se quedaba con
+   * la cuota «parecida» que era, al centavo, la de otra línea que venía
+   * después (Europcar $19,39 con Disney $19,54).
+   */
   const tomadas = new Set();
-  for (const b of est.cuotas) {
-    const libres = cuotaLibre.filter((x) => !tomadas.has(x));
-    const una = libres.find((x) => cent(x.monto) === cent(b.monto));
-    if (una) { tomadas.add(una); continue; }
-    let par = null;
-    for (let i = 0; i < libres.length && !par; i += 1) {
-      for (let j = i + 1; j < libres.length && !par; j += 1) {
-        if (cent(libres[i].monto + libres[j].monto) === cent(b.monto)) par = [libres[i], libres[j]];
+  const hechas = new Set();
+  const libresAhora = () => cuotaLibre.filter((x) => !tomadas.has(x));
+  est.cuotas.forEach((b) => {
+    const una = libresAhora().find((x) => cent(x.monto) === cent(b.monto));
+    if (una) { tomadas.add(una); hechas.add(b); }
+  });
+  est.cuotas.filter((b) => !hechas.has(b)).forEach((b) => {
+    const libres = libresAhora();
+    for (let i = 0; i < libres.length; i += 1) {
+      for (let j = i + 1; j < libres.length; j += 1) {
+        if (cent(libres[i].monto + libres[j].monto) === cent(b.monto)) { tomadas.add(libres[i]); tomadas.add(libres[j]); hechas.add(b); return; }
       }
     }
-    if (par) { par.forEach((x) => tomadas.add(x)); continue; }
+  });
+  est.cuotas.filter((b) => !hechas.has(b)).forEach((b) => {
     // Con unos centavos de diferencia: la cuota está, pero por otro importe.
-    const casi = libres.filter((x) => x.g?.tipo !== 'Corriente' && Math.abs(x.monto - b.monto) <= Math.max(0.5, b.monto * 0.02))
+    const casi = libresAhora().filter((x) => x.g?.tipo !== 'Corriente' && Math.abs(x.monto - b.monto) <= Math.max(0.5, b.monto * 0.02))
       .sort((x, y) => Math.abs(x.monto - b.monto) - Math.abs(y.monto - b.monto))[0];
-    if (casi) { tomadas.add(casi); difImporte.push({ banco: b, gasto: casi.g, app: casi.monto, dif: redondear(b.monto - casi.monto), cuota: casi.c }); continue; }
+    if (casi) { tomadas.add(casi); difImporte.push({ banco: b, gasto: casi.g, app: casi.monto, dif: redondear(b.monto - casi.monto), cuota: casi.c }); return; }
     faltan.push({ ...b, tipo: 'cuota' });
-  }
+  });
 
   // 3. Lo que la app tiene en septiembre y el banco no.
   // Con `soloLoCobrado`, las suscripciones y cuotas que el banco aún no cobra no sobran: van aparte y no suman.
