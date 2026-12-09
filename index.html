@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zdtKWsPYJgbyKV+k/20eaawLqfdj3dqn/hg+pfUKWpE='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5h0lfjxd5nwzaOvlq4aQY0Qy7tgUT2ph2eNiS/nNoEg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = 'ba1d0420ca';
+window.__VERSION_APP__ = '0a8ed89c20';
 
 M["cerradura"] = (function () {
 /**
@@ -5839,7 +5839,13 @@ function estadoTarjeta(tarjetaId, mesRef = mesActual()) {
     const recurrente = tipos.get(c.gasto_id) === 'Recurrente';
     if (c.mes > mesRef && recurrente) continue;
     const g = gastos.get(c.gasto_id);
-    if (c.mes > mesRef && g?.tipo === 'Diferido' && Number(g.capital) > 0) {
+    /*
+     * La cuota del mes de un diferido con capital, mientras el banco no la
+     * cobra (Europcar, el 11): hasta entonces el banco cuenta el capital que
+     * falta, no la cuota con su interés. Solo si tiene día de cobro apuntado.
+     */
+    const sinCobrar = c.mes === mesRef && enCurso && Number(g?.dia_cobro) > diaHoy;
+    if ((c.mes > mesRef || sinCobrar) && g?.tipo === 'Diferido' && Number(g.capital) > 0) {
       if (!conCapital.has(g.id)) conCapital.set(g.id, { gasto: g, cuotas: [] });
       conCapital.get(g.id).cuotas.push(c);
       continue;
@@ -5855,7 +5861,7 @@ function estadoTarjeta(tarjetaId, mesRef = mesActual()) {
   }
   const capitalPendiente = [...conCapital.values()].map(({ gasto, cuotas }) => {
     const todas = db.cuotas.filter((c) => c.gasto_id === gasto.id).sort((a, b) => a.n_cuota - b.n_cuota);
-    const hechas = todas.filter((c) => c.mes <= mesRef).length;
+    const hechas = todas.filter((c) => c.mes <= mesRef && !cuotas.includes(c)).length;
     const saldo = saldoDeCapital(gasto.capital, Number(todas.at(-1)?.monto) || 0, todas.length, hechas);
     const enCuotas = redondear(cuotas.reduce((t, c) => t + (Number(c.monto) || 0), 0));
     utilizado += saldo;
@@ -14430,6 +14436,12 @@ function registrarGastoTarjeta({
 
   const id = idExistente || nuevoId('gastosTarjeta');
   const previo = db.gastosTarjeta.find((x) => x.id === id);
+  /*
+   * El capital de un diferido con interés (lo pone el cuadre con el banco):
+   * se arrastra mientras sea el mismo diferido —mismas cuotas, mismo total—.
+   */
+  const mismoDiferido = tipo === 'Diferido' && Number(previo?.capital) > 0 && Number(previo.cuotas) === n
+    && Math.abs(Number(previo.monto_total) - redondear(montoTotal)) < 0.005;
   const fila = tocar({
     id,
     fecha,
@@ -14457,17 +14469,13 @@ function registrarGastoTarjeta({
      * corregir el importe no lo desetiquete.
      */
     mantenimiento: mantenimiento !== undefined ? mantenimiento : (previo?.mantenimiento || ''),
+    capital: mismoDiferido ? previo.capital : '',
     /*
-     * Día del mes en que el banco cobra una suscripción: hasta ese día no
-     * ocupa cupo (ver `estadoTarjeta`). Se arrastra igual que lo anterior.
+     * Día del mes en que el banco cobra una suscripción (o la cuota de un
+     * diferido con capital): hasta ese día no ocupa cupo (ver
+     * `estadoTarjeta`). Se arrastra igual que lo anterior.
      */
-    /*
-     * El capital de un diferido con interés (lo pone el cuadre con el banco):
-     * se arrastra mientras sea el mismo diferido —mismas cuotas, mismo total—.
-     */
-    capital: tipo === 'Diferido' && Number(previo?.capital) > 0 && Number(previo.cuotas) === n
-      && Math.abs(Number(previo.monto_total) - redondear(montoTotal)) < 0.005 ? previo.capital : '',
-    dia_cobro: tipo !== 'Recurrente' ? ''
+    dia_cobro: tipo !== 'Recurrente' ? (mismoDiferido ? (previo?.dia_cobro || '') : '')
       : (diaCobro !== undefined ? (Number(diaCobro) >= 1 && Number(diaCobro) <= 31 ? Math.round(Number(diaCobro)) : '')
         : (previo?.dia_cobro || '')),
   });
@@ -15835,6 +15843,95 @@ const AJUSTES = [
   },
   {
     /*
+     * Noviembre de Bolivariano, comprobado contra el estado de cuenta: primero
+     * se corrige (ajuste «bolivariano-estado-2026-11», si falta) y, solo si
+     * entonces la app tiene lo mismo que el banco —$343,90, línea por línea—,
+     * se marca cada cargo con el visto de «comprobado» y se guarda el total del
+     * estado de cuenta.
+     */
+    id: 'bolivariano-verificado-2026-11',
+    revisar() {
+      const est = ESTADO_BOLI_NOV;
+      if (!db.cuentas.some((c) => c.id === est.tarjeta) || hoyLocal() < est.hasta) return { estado: 'nada' };
+      const titulo = 'Bolivariano: noviembre comprobado con el estado de cuenta';
+      const sinMarcar = db.cuotas.filter((c) => c.tarjeta === est.tarjeta && c.mes === est.mes && c.conciliado !== 'Si');
+      if (ajusteConCambios('bolivariano-estado-2026-11')) {
+        return { estado: 'aplicar', titulo, texto: `Primero se corrige noviembre con el estado de cuenta (lo que falta, Medí city, la gasolina, los $0,93) y,
+          si queda en <strong>$343,90</strong> como el banco, se marcan sus cargos como comprobados.` };
+      }
+      const r = revisarContraBanco(est);
+      const cuadra = !r.faltan.length && !r.sobran.length && !r.difImporte.length && !r.otroMes.length && Math.abs(r.appTotal - est.total) < 0.005;
+      if (!cuadra) {
+        return { estado: 'aviso', titulo, texto: `Noviembre aún no cuadra (la app ${money(r.appTotal)}, el banco ${money(est.total)}): «Contra el estado de cuenta»
+          dice qué línea es. Cuando cuadre, se marca como comprobado.` };
+      }
+      if (!sinMarcar.length && Number(db.config[claveEstadoCuenta(est.tarjeta, est.mes)]) === est.total) {
+        return { estado: 'ya', titulo, texto: 'ya está comprobado: $343,90, como el banco' };
+      }
+      return { estado: 'aplicar', titulo, texto: `Noviembre tiene <strong>$343,90</strong>, lo mismo que el estado de cuenta. Se marcan sus ${sinMarcar.length} cargos
+        como comprobados y se guarda el total del banco.` };
+    },
+    aplicar() {
+      const est = ESTADO_BOLI_NOV;
+      if (ajusteConCambios('bolivariano-estado-2026-11')) aplicarAjuste('bolivariano-estado-2026-11');
+      const r = revisarContraBanco(est);
+      const cuadra = !r.faltan.length && !r.sobran.length && !r.difImporte.length && !r.otroMes.length && Math.abs(r.appTotal - est.total) < 0.005;
+      if (!cuadra) return;
+      db.cuotas.filter((c) => c.tarjeta === est.tarjeta && c.mes === est.mes && c.conciliado !== 'Si')
+        .forEach((c) => upsert('cuotas', { ...c, conciliado: 'Si' }));
+      db.config[claveEstadoCuenta(est.tarjeta, est.mes)] = String(est.total);
+    },
+  },
+  {
+    /*
+     * Bolivariano a la fecha, con los movimientos del banco al 7 de diciembre
+     * (ver ESTADO_BOLI_DIC_PARCIAL): apunta lo que falte (o lo pasa a esta
+     * tarjeta y a su fecha si se apuntó en otra o en otro día) y le pone a
+     * Europcar el día en que el banco cobra la cuota, el 11, para que hasta
+     * entonces cuente su capital, como el banco.
+     */
+    id: 'bolivariano-movimientos-2026-12-07',
+    revisar() {
+      const est = ESTADO_BOLI_DIC_PARCIAL;
+      if (!db.cuentas.some((c) => c.id === est.tarjeta) || hoyLocal() < est.hasta || ultimoEstadoDeCuenta(est.tarjeta) !== est) return { estado: 'nada' };
+      const p = planBoliDic();
+      const titulo = 'Bolivariano a la fecha: el banco al 7 de diciembre';
+      if (!p.europcar && !p.apuntar.length && !p.mover.length) {
+        return { estado: 'ya', titulo, texto: 'ya coincide con el banco: no se toca' };
+      }
+      const li = (t) => `<li class="aplicar">${t}</li>`;
+      return {
+        estado: 'aplicar',
+        titulo,
+        texto: `<ul class="ajustes-pasos">
+          ${p.apuntar.length ? li(`Se apunta lo que falta: ${p.apuntar.map((x) => `${esc(x.detalle)} <strong>${money(x.monto)}</strong>
+            <small>(${esc(textoFecha(x.fecha).replace(/ de \d{4}$/, ''))})</small>`).join('; ')}`) : ''}
+          ${p.mover.map((x) => li(`${esc(x.gasto.detalle)} (${money(x.gasto.monto_total)}) ${x.gasto.tarjeta !== est.tarjeta ? 'pasa a la Bolivariano, ' : ''}con
+            la fecha del banco: ${esc(textoFecha(x.fecha).replace(/ de \d{4}$/, ''))}`)).join('')}
+          ${p.europcar ? li(`Europcar: la cuota 2/6 la cobra el banco el <strong>11</strong>; hasta entonces cuenta lo que falta de capital, como el banco`) : ''}
+          </ul><p class="pista">El banco dice $818,53 de utilizado (con noviembre, $343,90, aún sin pagar): la app tendrá lo mismo.</p>`,
+      };
+    },
+    aplicar() {
+      const est = ESTADO_BOLI_DIC_PARCIAL;
+      const p = planBoliDic();
+      if (p.europcar) upsert('gastosTarjeta', { ...p.europcar, dia_cobro: 11, capital: Number(p.europcar.capital) > 0 ? p.europcar.capital : CAPITAL_EUROPCAR });
+      p.mover.forEach((x) => {
+        if (x.gasto.tarjeta !== est.tarjeta || cuotasDe(x.gasto.id).some((c) => c.mes !== est.mes)) moverCompra(x.gasto, est.mes, est.tarjeta);
+        const g = db.gastosTarjeta.find((y) => y.id === x.gasto.id);
+        if (g) upsert('gastosTarjeta', { ...g, fecha: x.fecha });
+      });
+      p.apuntar.forEach((x) => {
+        if (db.gastosTarjeta.some((g) => g.id === x.id)) return;
+        registrarGastoTarjeta({
+          id: x.id, fecha: x.fecha, tarjeta: est.tarjeta, usuario: 'J', detalle: x.detalle, categoria: x.categoria,
+          proposito: 'Movimientos del banco al 7 dic', tipo: 'Corriente', cuotas: 1, montoTotal: x.monto, mesInicio: est.mes,
+        });
+      });
+    },
+  },
+  {
+    /*
      * Banco del Pacífico 1 contra sus movimientos del 14 de noviembre al 9 de
      * diciembre (ver ESTADO_PAC1): apunta lo que falta —sueldos, intereses,
      * transferencias a Pacífico 2, Broadnet, comisiones— y deja las comisiones
@@ -16026,13 +16123,58 @@ function cupoContraBanco(est, et = estadoTarjeta(est.tarjeta)) {
   const mitadDeMes = est.hasta.slice(0, 7) === est.mes;
   const fijos = et.cuentan.filter((c) => gastos.get(c.gasto_id)?.tipo === 'Recurrente'
     && (c.mes > est.mes || (mitadDeMes && c.mes === est.mes && diaDeCobro(gastos.get(c.gasto_id)) > diaHasta)));
-  const extra = est.cupoExtra || [];
+  /*
+   * Diferidos con capital cuya cuota del mes el banco cobra después de esa
+   * fecha (Europcar, el 11): ese día el cupo sube el interés de la cuota.
+   */
+  const intereses = [];
+  if (mitadDeMes) {
+    db.gastosTarjeta.filter((g) => g.tarjeta === est.tarjeta && g.tipo === 'Diferido' && Number(g.capital) > 0
+      && Number(g.dia_cobro) > diaHasta && hoyLocal() >= `${est.mes}-${String(Math.round(Number(g.dia_cobro))).padStart(2, '0')}`)
+      .forEach((g) => {
+        const todas = cuotasDe(g.id).sort((a, b) => a.n_cuota - b.n_cuota);
+        const i = todas.findIndex((c) => c.mes === est.mes);
+        if (i < 0) return;
+        const ultima = Number(todas.at(-1).monto) || 0;
+        const antes = saldoDeCapital(g.capital, ultima, todas.length, i);
+        const despues = saldoDeCapital(g.capital, ultima, todas.length, i + 1);
+        const monto = redondear((Number(todas[i].monto) || 0) - (antes - despues));
+        if (Math.abs(monto) >= 0.005) intereses.push({ texto: `Interés de ${g.detalle} ${i + 1}/${todas.length}, cobrada el ${Math.round(Number(g.dia_cobro))}`, monto });
+      });
+  }
+  const extra = [...(est.cupoExtra || []), ...intereses];
   const pagado = pagoDeTarjeta(est.tarjeta, est.mes) ? est.total : 0;
+  // El estado anterior, sin pagar el día del banco (`previoSinPagar`): si se paga después, sale del cupo.
+  const ant = est.previoSinPagar;
+  const pagadoPrevio = ant && pagoDeTarjeta(est.tarjeta, ant.mes) ? ant.total : 0;
   const sNuevas = suma(nuevas, (g) => Number(g.monto_total) || 0);
   const sFijos = suma(fijos, (c) => Number(c.monto) || 0);
   const sExtra = suma(extra, (x) => x.monto);
-  const esperado = redondear(est.utilizado + sNuevas + sFijos + sExtra - pagado);
-  return { et, nuevas, sNuevas, fijos, sFijos, extra, pagado, esperado, dif: redondear(et.utilizado - esperado) };
+  const esperado = redondear(est.utilizado + sNuevas + sFijos + sExtra - pagado - pagadoPrevio);
+  return { et, nuevas, sNuevas, fijos, sFijos, extra, pagado, pagadoPrevio, esperado, dif: redondear(et.utilizado - esperado) };
+}
+
+/**
+ * Lo que le falta a Bolivariano frente a los movimientos al 7 de diciembre.
+ * Una compra que falta puede estar apuntada en otra tarjeta o con la fecha
+ * en que se apuntó (después del 7): si coincide el importe y una palabra del
+ * detalle, se mueve; si no, se apunta.
+ */
+function planBoliDic() {
+  const est = ESTADO_BOLI_DIC_PARCIAL;
+  const e = europcar();
+  const plan = { europcar: e && europcarComoBanco(e) && Math.round(Number(e.dia_cobro)) !== 11 ? e : null, apuntar: [], mover: [] };
+  const sinTilde = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const usados = new Set();
+  revisarContraBanco(est).faltan.filter((f) => f.tipo === 'compra').forEach((f, i) => {
+    const palabras = sinTilde(f.detalle).split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
+    const desde = (() => { const d = new Date(`${f.fecha}T12:00:00`); d.setDate(d.getDate() - 3); return d.toISOString().slice(0, 10); })();
+    const g = db.gastosTarjeta.find((x) => !usados.has(x.id) && x.tipo === 'Corriente' && Math.abs((Number(x.monto_total) || 0) - f.monto) <= 0.005
+      && enRango(x, desde, hoyLocal()) && palabras.some((w) => sinTilde(x.detalle).includes(w)));
+    if (g) { usados.add(g.id); plan.mover.push({ gasto: g, fecha: f.fecha }); return; }
+    plan.apuntar.push({ ...f, id: `AJ-BOLI-2026-12-07-${i + 1}`, categoria: categoriaParecida(f.detalle) });
+  });
+  return plan;
 }
 
 const BOLI = 'TC-BOLI';
@@ -16585,10 +16727,15 @@ function revisarContraBanco(est = ESTADO_PICH_SEP) {
   }
 
   // 3. Lo que la app tiene en septiembre y el banco no.
-  const sobran = cuotaLibre.filter((x) => !tomadas.has(x)).map((x) => ({ gasto: x.g, cuota: x.c, monto: x.monto }));
-  const appTotal = redondear(sep.reduce((t, x) => t + x.monto, 0));
+  // Con `soloLoCobrado`, las suscripciones y cuotas que el banco aún no cobra no sobran: van aparte y no suman.
+  const aunNo = (x) => est.soloLoCobrado && x.g?.tipo !== 'Corriente';
+  const quedan = cuotaLibre.filter((x) => !tomadas.has(x));
+  const fila = (x) => ({ gasto: x.g, cuota: x.c, monto: x.monto });
+  const sobran = quedan.filter((x) => !aunNo(x)).map(fila);
+  const porCobrar = quedan.filter(aunNo).map(fila);
+  const appTotal = redondear(sep.filter((x) => !(aunNo(x) && quedan.includes(x))).reduce((t, x) => t + x.monto, 0));
   return {
-    faltan, otroMes, sobran, difImporte, yaDiferidas, appTotal,
+    faltan, otroMes, sobran, porCobrar, difImporte, yaDiferidas, appTotal,
     tarjeta: est.tarjeta, mes: MES, total: totalBanco, estado: est,
   };
 }
@@ -16811,6 +16958,8 @@ const ESTADO_PICH_DIC = {
 const ESTADO_BOLI_NOV = {
   id: 'bolivariano-estado-2026-11', tarjeta: 'TC-BOLI', mes: '2026-11', desde: '2026-10-31', hasta: '2026-11-30',
   corte: '30 nov', total: 343.90, utilizado: 806.88, cupo: 6000, notaCupo: 'al corte',
+  // «Aplicar» en el panel corrige y, si queda en $343,90, marca noviembre como comprobado.
+  ajuste: 'bolivariano-verificado-2026-11',
   compras: [
     ['2026-10-30', 'Tropi Burger', 10.99], ['2026-10-30', "Carl's Jr Manta", 10.99], ['2026-10-30', 'Sweet & Coffee', 16.50],
     ['2026-10-31', 'Fybeca', 5.08], ['2026-11-01', 'Difare', 2.90], ['2026-11-01', 'Taco Bell', 7.98], ['2026-11-01', 'Medi Quito Moscu', 9.65],
@@ -16827,7 +16976,35 @@ const ESTADO_BOLI_NOV = {
     ['Apple.com/bill, la nube ($2,99 + IVA $0,45)', 3.44],
   ].map(([detalle, monto, total]) => ({ fecha: '2026-11-30', detalle, monto, total })),
 };
-const ESTADOS_DE_CUENTA = [ESTADO_PICH_SEP, ESTADO_PICH_NOV, ESTADO_PICH_NOV_PARCIAL, ESTADO_PICH_DIC, ESTADO_BOLI_OCT, ESTADO_BOLI_NOV_PARCIAL, ESTADO_BOLI_NOV];
+/*
+ * Bolivariano, los movimientos del banco al 7 de diciembre de 2026 (el
+ * período abierto, que cierra el 31): K193 La Tejedora ($7,75, el 5) y los
+ * cargos de Anthropic ($20 + IVA $3, el 1), Apple ($5,99 + IVA $0,90, el 2)
+ * y Smart Fit 7/12 ($30, el 3): $67,64. Con noviembre aún sin pagar
+ * ($343,90, vence el 15), el pago de contado es $411,54.
+ *
+ * `soloLoCobrado`: Disney (el 16), la nube (el 23) y la 2/6 de Europcar (el
+ * 11) el banco aún no las cobra: no se comparan.
+ */
+const ESTADO_BOLI_DIC_PARCIAL = {
+  id: 'bolivariano-movimientos-2026-12-07', tarjeta: 'TC-BOLI', mes: '2026-12', desde: '2026-12-01', hasta: '2026-12-07',
+  corte: '7 dic, a la fecha', parcial: true, soloLoCobrado: true, total: 67.64,
+  /*
+   * El 7 de diciembre el banco dice: utilizado $818,53, disponible $5.181,47
+   * de $6.000. Es noviembre sin pagar ($343,90), lo de diciembre ($67,64), lo
+   * que falta de Smart Fit ($150) y el capital que falta de Europcar
+   * ($93,09) y de los demás diferidos. Si noviembre se paga, sale del cupo.
+   */
+  utilizado: 818.53, cupo: 6000, notaCupo: 'con noviembre aún sin pagar', previoSinPagar: { mes: '2026-11', total: 343.90 },
+  nota: 'Los movimientos del banco del 1 al 7 de diciembre. Las suscripciones y cuotas que el banco cobra más adelante en el mes no se comparan.',
+  compras: [['2026-12-05', 'K193 La Tejedora', 7.75]].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
+  cuotas: [
+    ['2026-12-01', 'Anthropic ($20 + IVA $3)', 23.00], ['2026-12-02', 'Apple ($5,99 + IVA $0,90)', 6.89],
+    ['2026-12-03', 'Smart Fit Pacífico, diferido 7/12', 30.00],
+  ].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
+};
+const ESTADOS_DE_CUENTA = [ESTADO_PICH_SEP, ESTADO_PICH_NOV, ESTADO_PICH_NOV_PARCIAL, ESTADO_PICH_DIC, ESTADO_BOLI_OCT, ESTADO_BOLI_NOV_PARCIAL, ESTADO_BOLI_NOV,
+  ESTADO_BOLI_DIC_PARCIAL];
 
 // Un estado de cuenta vale desde su última fecha: antes, el banco aún no lo había dado.
 const yaEmitido = (e) => e.hasta <= hoyLocal();
@@ -20631,6 +20808,9 @@ function pintarContraBanco(raiz, t, mes) {
           <strong>${x.dif > 0 ? '+' : '−'}${money(Math.abs(x.dif))}</strong>
           ${x.cuota ? `<button type="button" class="btn pequeno primario" data-igualar="${i}">Poner ${money(x.banco.monto)}</button>`
     : `<button type="button" class="btn pequeno" data-abrir-dif="${i}">Abrir</button>`}</li>`).join('')}</ul>` : ''}
+    ${rev.porCobrar?.length ? `
+      <p class="pista cb-por-cobrar">Aún no las cobra el banco (salen en otro día del período), no se comparan:
+        ${rev.porCobrar.map((x) => `${nombre(x.gasto)} <strong>${money(x.monto)}</strong>`).join(' · ')}.</p>` : ''}
     ${rev.yaDiferidas.length ? `
       <p class="pista">Ya diferidas en la app: el banco aún las tiene como una compra entera; cuando las pase a cuotas quedará igual.
         Del mes cuenta la cuota.</p>
@@ -20657,6 +20837,7 @@ function pintarContraBanco(raiz, t, mes) {
         ${linea('Cargos fijos cobrados desde el corte', cupo.sFijos, '+ ')}
         ${cupo.extra.map((x) => linea(esc(x.texto), x.monto, '+ ')).join('')}
         ${linea(`Pago de ${esc(delMes)}`, cupo.pagado, '− ')}
+        ${est.previoSinPagar ? linea(`Pago de ${esc(nombreMes(est.previoSinPagar.mes).replace(/\s*\d{4}$/, '').toLowerCase())}`, cupo.pagadoPrevio, '− ') : ''}
         <li class="total"><span>= Debería tener la app</span><b>${money(cupo.esperado)}</b></li>
         <li><span>La app tiene</span><b class="${Math.abs(cupo.dif) < 0.005 ? 'ok' : 'mal'}">${money(cupo.et.utilizado)}</b></li>
       </ul>
