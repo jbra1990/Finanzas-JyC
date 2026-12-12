@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-l14tOpiqXZm5BImmYZLF88CnSqCO7TX5h4ooDAEg8Qg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lihLcTxRqLsR6+4poDZDHndeHGH5kdDWEi8S1fsdtGk='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = 'ad2c9e741a';
+window.__VERSION_APP__ = '933c6f707f';
 
 M["cerradura"] = (function () {
 /**
@@ -5542,7 +5542,8 @@ function moneyCorto(n) {
 function repartirCuotas(total, n) {
   const t = redondear(total);
   const k = Math.max(1, Math.floor(n) || 1);
-  const base = Math.floor((t * 100) / k) / 100;
+  // En centavos enteros: 149,64 × 100 da 14963,999… y el piso dejaba $24,93 en vez de $24,94.
+  const base = Math.floor(Math.round(t * 100) / k) / 100;
   const cuotas = Array(k).fill(base);
   cuotas[k - 1] = redondear(t - base * (k - 1));
   return cuotas;
@@ -15909,6 +15910,53 @@ const AJUSTES = [
   },
   {
     /*
+     * Pichincha a la fecha, con los movimientos del banco al 12 de diciembre
+     * (ver ESTADO_PICH_DIC_PARCIAL): Autorepuestos del Chino ($143) pasa a 6
+     * cuotas de $24,94 desde diciembre, como la refinanció el banco el 8; y
+     * se apunta (o se pasa a su sitio) lo del período que falte.
+     */
+    id: 'pichincha-movimientos-2026-12-12',
+    revisar() {
+      const est = ESTADO_PICH_DIC_PARCIAL;
+      if (!db.cuentas.some((c) => c.id === est.tarjeta) || hoyLocal() < est.hasta || ultimoEstadoDeCuenta(est.tarjeta) !== est) return { estado: 'nada' };
+      const p = planPichHoy();
+      const titulo = 'Pichincha a la fecha: el banco al 12 de diciembre';
+      if (!p.chino && !p.apuntar.length && !p.mover.length && !p.importes.length) {
+        return { estado: 'ya', titulo, texto: 'ya coincide con el banco: no se toca' };
+      }
+      const li = (t) => `<li class="aplicar">${t}</li>`;
+      const dia = (iso) => esc(textoFecha(iso).replace(/ de \d{4}$/, ''));
+      return {
+        estado: 'aplicar',
+        titulo,
+        texto: `<ul class="ajustes-pasos">
+          ${p.chino ? li(`<strong>${esc(p.chino.detalle)}</strong> (${money(p.chino.monto_total)}, 11 nov): el banco la devolvió el 8 de diciembre y la cobra en
+            <strong>6 cuotas de $24,94</strong> desde diciembre ($149,64). Noviembre se paga $143 menos: <strong>$1.060,27</strong>, como dice el banco`) : ''}
+          ${p.apuntar.length ? li(`Se apunta lo que falta: ${p.apuntar.map((x) => `${esc(x.detalle)} <strong>${money(x.monto)}</strong> <small>(${dia(x.fecha)}, ${esc(x.categoria || 'sin categoría')})</small>`).join('; ')}`) : ''}
+          ${p.mover.map((x) => li(`${esc(x.gasto.detalle)} (${money(x.gasto.monto_total)}) ${x.gasto.tarjeta !== est.tarjeta ? 'pasa a la Pichincha, ' : ''}con la fecha del banco: ${dia(x.fecha)}`)).join('')}
+          ${p.importes.length ? li(`Con el importe del banco: ${p.importes.map((x) => `${esc(x.gasto.detalle)} ${money(x.gasto.monto_total)} → ${money(x.monto)}`).join('; ')}`) : ''}
+          </ul><p class="pista">El banco dice $2.515,24 de utilizado (con noviembre, $1.060,27, aún sin pagar): la app tendrá lo mismo.</p>`,
+      };
+    },
+    aplicar() {
+      const est = ESTADO_PICH_DIC_PARCIAL;
+      const p = planPichHoy();
+      if (p.chino) {
+        const g = p.chino;
+        registrarGastoTarjeta({
+          id: g.id, fecha: String(g.fecha).slice(0, 10), tarjeta: g.tarjeta, usuario: g.usuario, detalle: g.detalle,
+          proposito: g.proposito || '', categoria: g.categoria, tipo: 'Diferido', cuotas: REFI_CHINO.cuotas,
+          montoTotal: redondear(REFI_CHINO.cuota * REFI_CHINO.cuotas), mesInicio: REFI_CHINO.desde,
+          notas: [g.notas, 'Refinanciada por el banco el 8 dic 2026 (nota de crédito de $143): 6 cuotas de $24,94'].filter(Boolean).join(' · '), km: g.km || '',
+        });
+        const nueva = db.gastosTarjeta.find((x) => x.id === g.id);
+        if (nueva?.aplazado) upsert('gastosTarjeta', { ...nueva, aplazado: '' });
+      }
+      ponerFaltas(est, p, 'Movimientos del banco al 12 dic');
+    },
+  },
+  {
+    /*
      * Bolivariano a la fecha, con los movimientos del banco al 7 de diciembre
      * (ver ESTADO_BOLI_DIC_PARCIAL): apunta lo que falte (o lo pasa a esta
      * tarjeta y a su fecha si se apuntó en otra o en otro día) y le pone a
@@ -15941,18 +15989,7 @@ const AJUSTES = [
       const est = ESTADO_BOLI_DIC_PARCIAL;
       const p = planBoliDic();
       if (p.europcar) upsert('gastosTarjeta', { ...p.europcar, dia_cobro: 11, capital: Number(p.europcar.capital) > 0 ? p.europcar.capital : CAPITAL_EUROPCAR });
-      p.mover.forEach((x) => {
-        if (x.gasto.tarjeta !== est.tarjeta || cuotasDe(x.gasto.id).some((c) => c.mes !== est.mes)) moverCompra(x.gasto, est.mes, est.tarjeta);
-        const g = db.gastosTarjeta.find((y) => y.id === x.gasto.id);
-        if (g) upsert('gastosTarjeta', { ...g, fecha: x.fecha });
-      });
-      p.apuntar.forEach((x) => {
-        if (db.gastosTarjeta.some((g) => g.id === x.id)) return;
-        registrarGastoTarjeta({
-          id: x.id, fecha: x.fecha, tarjeta: est.tarjeta, usuario: 'J', detalle: x.detalle, categoria: x.categoria,
-          proposito: 'Movimientos del banco al 7 dic', tipo: 'Corriente', cuotas: 1, montoTotal: x.monto, mesInicio: est.mes,
-        });
-      });
+      ponerFaltas(est, p, 'Movimientos del banco al 7 dic');
     },
   },
   {
@@ -16201,20 +16238,82 @@ function planSdpOct() {
  * detalle, se mueve; si no, se apunta.
  */
 function planBoliDic() {
-  const est = ESTADO_BOLI_DIC_PARCIAL;
   const e = europcar();
-  const plan = { europcar: e && europcarComoBanco(e) && Math.round(Number(e.dia_cobro)) !== 11 ? e : null, apuntar: [], mover: [] };
+  return {
+    europcar: e && europcarComoBanco(e) && Math.round(Number(e.dia_cobro)) !== 11 ? e : null,
+    ...faltasDelPeriodo(ESTADO_BOLI_DIC_PARCIAL, 'AJ-BOLI-2026-12-07'),
+  };
+}
+
+/**
+ * Lo que le falta a la app frente a los movimientos de un período a la
+ * fecha. Una compra que falta puede estar apuntada en otra tarjeta o con la
+ * fecha en que se apuntó: si coincide el importe y una palabra del detalle,
+ * se mueve (`mover`); si no, se apunta (`apuntar`). Con `importes`, las
+ * compras que están por unos centavos distintos se dejan como el banco.
+ */
+function faltasDelPeriodo(est, prefijo, { importes = false } = {}) {
+  const plan = { apuntar: [], mover: [], importes: [] };
   const sinTilde = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const usados = new Set();
-  revisarContraBanco(est).faltan.filter((f) => f.tipo === 'compra').forEach((f, i) => {
+  const rev = revisarContraBanco(est);
+  rev.faltan.filter((f) => f.tipo === 'compra').forEach((f, i) => {
     const palabras = sinTilde(f.detalle).split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
     const desde = (() => { const d = new Date(`${f.fecha}T12:00:00`); d.setDate(d.getDate() - 3); return d.toISOString().slice(0, 10); })();
     const g = db.gastosTarjeta.find((x) => !usados.has(x.id) && x.tipo === 'Corriente' && Math.abs((Number(x.monto_total) || 0) - f.monto) <= 0.005
       && enRango(x, desde, hoyLocal()) && palabras.some((w) => sinTilde(x.detalle).includes(w)));
     if (g) { usados.add(g.id); plan.mover.push({ gasto: g, fecha: f.fecha }); return; }
-    plan.apuntar.push({ ...f, id: `AJ-BOLI-2026-12-07-${i + 1}`, categoria: categoriaParecida(f.detalle) });
+    plan.apuntar.push({ ...f, id: `${prefijo}-${i + 1}`, categoria: categoriaParecida(f.detalle) });
   });
+  if (importes) {
+    plan.importes = rev.difImporte.filter((x) => !x.cuota && x.gasto?.tipo === 'Corriente' && cuotasDe(x.gasto.id).length === 1)
+      .map((x) => ({ gasto: x.gasto, monto: x.banco.monto }));
+  }
   return plan;
+}
+
+/** Apunta y mueve lo que diga `faltasDelPeriodo`. */
+function ponerFaltas(est, p, proposito) {
+  p.mover.forEach((x) => {
+    if (x.gasto.tarjeta !== est.tarjeta || cuotasDe(x.gasto.id).some((c) => c.mes !== est.mes)) moverCompra(x.gasto, est.mes, est.tarjeta);
+    const g = db.gastosTarjeta.find((y) => y.id === x.gasto.id);
+    if (g) upsert('gastosTarjeta', { ...g, fecha: x.fecha });
+  });
+  p.importes.forEach((x) => {
+    cuotasDe(x.gasto.id).forEach((c) => upsert('cuotas', { ...c, monto: x.monto }));
+    upsert('gastosTarjeta', { ...x.gasto, monto_total: x.monto });
+  });
+  p.apuntar.forEach((x) => {
+    if (db.gastosTarjeta.some((g) => g.id === x.id)) return;
+    registrarGastoTarjeta({
+      id: x.id, fecha: x.fecha, tarjeta: est.tarjeta, usuario: 'J', detalle: x.detalle, categoria: x.categoria,
+      proposito, tipo: 'Corriente', cuotas: 1, montoTotal: x.monto, mesInicio: est.mes,
+    });
+  });
+}
+
+/*
+ * Autorepuestos del Chino ($143, 11 de noviembre), del estado del 3 de
+ * diciembre: el 8 de diciembre el banco la devolvió («NC por
+ * refinanciación») y la cobra en 6 cuotas de $24,94 desde diciembre
+ * («Diferido consumo nacional»). Noviembre se paga $143 menos: $1.060,27.
+ */
+const REFI_CHINO = { fecha: '2026-11-11', monto: 143, cuota: 24.94, cuotas: 6, desde: '2026-12', nc: '2026-12-08' };
+const compraDelChino = () => db.gastosTarjeta.find((g) => g.tarjeta === PI && /chino/i.test(g.detalle || '')
+  && enRango(g, '2026-11-08', '2026-11-14') && (g.tipo === 'Corriente' ? centavo(g.monto_total, REFI_CHINO.monto) : refinanciadaComoBanco(g, REFI_CHINO)));
+/** ¿Está ya en las cuotas del banco? */
+function refinanciadaComoBanco(g, r) {
+  const cs = cuotasDe(g.id).sort((a, b) => a.n_cuota - b.n_cuota);
+  return g.tipo === 'Diferido' && cs.length === r.cuotas && cs[0].mes === r.desde && cs.every((c) => Math.abs((Number(c.monto) || 0) - r.cuota) <= 0.03);
+}
+
+/** Pichincha frente a los movimientos al 12 de diciembre. */
+function planPichHoy() {
+  const g = compraDelChino();
+  return {
+    chino: g && g.tipo === 'Corriente' ? g : null,
+    ...faltasDelPeriodo(ESTADO_PICH_DIC_PARCIAL, 'AJ-PICH-2026-12-12', { importes: true }),
+  };
 }
 
 const BOLI = 'TC-BOLI';
@@ -16665,13 +16764,17 @@ function revisarContraBanco(est = ESTADO_PICH_SEP) {
     && String(g.fecha).slice(0, 10) >= dia(est.desde, -7) && String(g.fecha).slice(0, 10) <= est.hasta)
     .map((g) => ({ id: g.id, gasto: g, fecha: String(g.fecha).slice(0, 10), monto: Number(g.monto_total) || 0 }))
     // Las compras de después del corte (en proceso el día del corte) no son de este estado de cuenta.
-    .filter((a) => !(est.despues || []).some((x) => cent(x.monto) === cent(a.monto) && Math.abs(new Date(x.fecha) - new Date(a.fecha)) <= 864e5));
+    .filter((a) => !(est.despues || []).some((x) => cent(x.monto) === cent(a.monto) && Math.abs(new Date(x.fecha) - new Date(a.fecha)) <= 864e5))
+    // Lo de antes del período que ya está en un mes anterior es de otro estado de cuenta.
+    .filter((a) => !(a.fecha < est.desde && (mesDe(a.id) || MES) < MES));
   const usadas = new Set();
   const faltan = [];
   const otroMes = [];
   const difImporte = [];
   // Compras que el banco aún tiene enteras («en proceso») y en la app ya están diferidas.
   const yaDiferidas = [];
+  // Compras que el banco devolvió después del corte y cobra en cuotas (`refinanciado`).
+  const refinanciadas = [];
   let totalBanco = est.total;
   const anotar = (lista, b) => {
     lista.forEach((a) => {
@@ -16718,6 +16821,15 @@ function revisarContraBanco(est = ESTADO_PICH_SEP) {
     const diferida = db.gastosTarjeta.find((g) => g.tarjeta === est.tarjeta && g.tipo === 'Diferido' && !usadas.has(g.id)
       && Math.abs((Number(g.monto_total) || 0) - b.monto) <= 0.25
       && String(g.fecha).slice(0, 10) >= desde && String(g.fecha).slice(0, 10) <= hasta);
+    const refi = (est.refinanciado || []).find((r) => r.fecha === b.fecha && cent(r.monto) === cent(b.monto));
+    const enCuotas = refi && db.gastosTarjeta.find((g) => g.tarjeta === est.tarjeta && !usadas.has(g.id)
+      && String(g.fecha).slice(0, 10) >= desde && String(g.fecha).slice(0, 10) <= hasta && refinanciadaComoBanco(g, refi));
+    if (enCuotas) {
+      usadas.add(enCuotas.id);
+      refinanciadas.push({ banco: b, gasto: enCuotas, refi });
+      totalBanco = redondear(totalBanco - b.monto);
+      continue;
+    }
     if (diferida) {
       usadas.add(diferida.id);
       const cuota = cuotasDe(diferida.id).find((c) => c.mes === MES);
@@ -16786,7 +16898,7 @@ function revisarContraBanco(est = ESTADO_PICH_SEP) {
   const porCobrar = quedan.filter(aunNo).map(fila);
   const appTotal = redondear(sep.filter((x) => !(aunNo(x) && quedan.includes(x))).reduce((t, x) => t + x.monto, 0));
   return {
-    faltan, otroMes, sobran, porCobrar, difImporte, yaDiferidas, appTotal,
+    faltan, otroMes, sobran, porCobrar, difImporte, yaDiferidas, refinanciadas, appTotal,
     tarjeta: est.tarjeta, mes: MES, total: totalBanco, estado: est,
   };
 }
@@ -16976,6 +17088,8 @@ const ESTADO_PICH_DIC = {
    * app lo suma como compra posterior al corte.
    */
   utilizado: 2222.41, cupo: 9000, notaCupo: 'con Fuel Marina del 3 de diciembre, en proceso',
+  // Autorepuestos del Chino ($143): el 8 de diciembre el banco la devolvió y la cobra en 6 cuotas (ver REFI_CHINO).
+  refinanciado: [REFI_CHINO],
   // Compras después del corte (van en diciembre): no son de este estado de cuenta.
   despues: [['2026-12-03', 'Fuel Marina', 10.23], ['2026-12-04', 'Pinto Manta', 28.09]].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
   compras: [
@@ -17054,7 +17168,42 @@ const ESTADO_BOLI_DIC_PARCIAL = {
     ['2026-12-03', 'Smart Fit Pacífico, diferido 7/12', 30.00],
   ].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
 };
-const ESTADOS_DE_CUENTA = [ESTADO_PICH_SEP, ESTADO_PICH_NOV, ESTADO_PICH_NOV_PARCIAL, ESTADO_PICH_DIC, ESTADO_BOLI_OCT, ESTADO_BOLI_NOV_PARCIAL, ESTADO_BOLI_NOV,
+/*
+ * Pichincha, los movimientos del banco al 12 de diciembre de 2026 (el
+ * período abierto, del 4 de diciembre al 3 de enero; diciembre en la app):
+ * doce compras desde Fuel Marina, que el 3 estaba en proceso ($296,42), y
+ * cuatro cuotas ya cobradas ($268,69). La nota de crédito del 8 ($143) es la
+ * refinanciación de Autorepuestos del Chino: va con noviembre (ver
+ * REFI_CHINO), no aquí. Metalhierro, Dacar, Bikeshop y el seguro SDP el banco
+ * aún no los cobra (`soloLoCobrado`).
+ */
+const ESTADO_PICH_DIC_PARCIAL = {
+  id: 'pichincha-movimientos-2026-12-12', tarjeta: PI, mes: '2026-12', desde: '2026-12-03', hasta: '2026-12-12',
+  corte: '12 dic, a la fecha', parcial: true, soloLoCobrado: true, total: 565.11,
+  /*
+   * El 12 de diciembre el banco dice: utilizado $2.515,24, disponible
+   * $6.484,76 de $9.000; a pagar de noviembre, $1.060,27 hasta el 18. Es
+   * noviembre ($1.060,27), lo de este período ($565,11) y lo que falta de los
+   * diferidos ($765,16 de los de antes y $124,70 de las 5 cuotas que quedan
+   * de Autorepuestos del Chino). Si noviembre se paga, sale del cupo.
+   */
+  utilizado: 2515.24, cupo: 9000, notaCupo: 'con noviembre aún sin pagar', previoSinPagar: { mes: '2026-11', total: 1060.27 },
+  nota: 'Los movimientos del banco del 3 al 12 de diciembre (Fuel Marina del 3 estaba en proceso el día del corte). Las cuotas que el banco cobra más adelante en el mes no se comparan; la nota de crédito del 8 ($143) es Autorepuestos del Chino, que pasó a cuotas.',
+  compras: [
+    ['2026-12-03', 'Fuel Marina ($10 + tarifa e IVA)', 10.23], ['2026-12-04', 'Pinto Manta', 28.09],
+    ['2026-12-05', 'Mall del Pacífico', 2.00], ['2026-12-05', 'Sweet & Coffee', 9.35],
+    ['2026-12-06', 'Gasolinera Surcompi ($10 + tarifa e IVA)', 10.23], ['2026-12-06', 'Sweet & Coffee', 3.00],
+    ['2026-12-06', 'Farmacia Santa Martha', 3.50], ['2026-12-07', 'Mi Comisariato', 175.01],
+    ['2026-12-09', 'Coral Hipermercados', 8.96], ['2026-12-10', 'Atimasa (en proceso)', 15.23],
+    ['2026-12-10', 'K La Tejedora (en proceso)', 5.25], ['2026-12-11', 'Farmacia Santa Martha (en proceso)', 25.57],
+  ].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
+  cuotas: [
+    ['2026-12-07', 'Dif con internacional online 12/12 (final)', 173.34],
+    ['2026-12-08', 'Diferido consumo nacional 1/6: Autorepuestos del Chino refinanciada', 24.94],
+    ['2026-12-11', 'Autorepuestos del Chino 2/6', 55.46], ['2026-12-12', 'T Ventas 6/6 (final)', 14.95],
+  ].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
+};
+const ESTADOS_DE_CUENTA = [ESTADO_PICH_SEP, ESTADO_PICH_NOV, ESTADO_PICH_NOV_PARCIAL, ESTADO_PICH_DIC, ESTADO_PICH_DIC_PARCIAL, ESTADO_BOLI_OCT, ESTADO_BOLI_NOV_PARCIAL, ESTADO_BOLI_NOV,
   ESTADO_BOLI_DIC_PARCIAL];
 
 // Un estado de cuenta vale desde su última fecha: antes, el banco aún no lo había dado.
@@ -20867,6 +21016,13 @@ function pintarContraBanco(raiz, t, mes) {
         Del mes cuenta la cuota.</p>
       <ul class="cuadre-items">${rev.yaDiferidas.map((x) => `
         <li><span>${nombre(x.gasto)}<small>banco ${money(x.banco.monto)} · en la app, ${x.gasto.cuotas} cuotas; la de ${esc(delMes)}, ${money(x.cuota)}</small></span>
+          <strong>✓</strong></li>`).join('')}</ul>` : ''}
+    ${rev.refinanciadas?.length ? `
+      <p class="pista">Pasadas a cuotas después del corte: el banco las devolvió con una nota de crédito y las cobra en cuotas,
+        así que de ${esc(delMes)} se paga ${money(rev.total)} y no ${money(est.total)}.</p>
+      <ul class="cuadre-items">${rev.refinanciadas.map((x) => `
+        <li><span>${nombre(x.gasto)}<small>${money(x.banco.monto)} el ${esc(diaMes(x.banco.fecha))} · nota de crédito el ${esc(diaMes(x.refi.nc))};
+          ${x.refi.cuotas} cuotas de ${money(x.refi.cuota)} desde ${esc(nombreMes(x.refi.desde).toLowerCase())}</small></span>
           <strong>✓</strong></li>`).join('')}</ul>` : ''}
     ${rev.otroMes.length ? `
       <p class="pista">Apuntadas en otro mes, no suman a ${esc(delMes)}:</p>
