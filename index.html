@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lihLcTxRqLsR6+4poDZDHndeHGH5kdDWEi8S1fsdtGk='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wx1fA6gOeToFyMk+WQJHRkvLseHTpQ+BdqAAz+BLiu4='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = '933c6f707f';
+window.__VERSION_APP__ = '955b5e9c43';
 
 M["cerradura"] = (function () {
 /**
@@ -15906,7 +15906,23 @@ const AJUSTES = [
     aplicar() {
       const p = planSdpOct();
       if (p) quitarCuotas(p.gasto.id, (c) => c === p.cuota);
+      sdpNumeroDeCobros();
     },
+  },
+  {
+    /*
+     * El seguro SDP sin el cobro de octubre decía «cuota 19/18»: sus cobros
+     * van numerados hasta el 19 y sin el de octubre quedaban 18. Se deja en
+     * 19, el número del último, sin tocar ningún importe.
+     */
+    id: 'pichincha-sdp-numero-cobros',
+    revisar() {
+      const g = sdpQueSeSalta();
+      if (!g) return { estado: 'nada' };
+      return { estado: 'aplicar', titulo: 'Pichincha: el seguro SDP', texto: `«${esc(g.detalle)}» decía «cuota ${Math.max(...cuotasDe(g.id).map((c) => Number(c.n_cuota)))}/${Number(g.cuotas)}»:
+        sin el cobro de octubre, se numera hasta el último. No cambia ningún importe.` };
+    },
+    aplicar() { sdpNumeroDeCobros(); },
   },
   {
     /*
@@ -15916,44 +15932,21 @@ const AJUSTES = [
      * se apunta (o se pasa a su sitio) lo del período que falte.
      */
     id: 'pichincha-movimientos-2026-12-12',
+    revisar() { return revisarPichHoy('Pichincha a la fecha: el banco al 12 de diciembre'); },
+    aplicar() { aplicarPichHoy(); },
+  },
+  {
+    /*
+     * Lo mismo, otra vez, para el teléfono que ya lo aplicó y aún no tiene
+     * en diciembre el combustible de $15,23 (Atimasa, el 10): estaba en otro
+     * mes o con otro nombre, o no se había apuntado.
+     */
+    id: 'pichincha-combustible-2026-12-10',
     revisar() {
-      const est = ESTADO_PICH_DIC_PARCIAL;
-      if (!db.cuentas.some((c) => c.id === est.tarjeta) || hoyLocal() < est.hasta || ultimoEstadoDeCuenta(est.tarjeta) !== est) return { estado: 'nada' };
-      const p = planPichHoy();
-      const titulo = 'Pichincha a la fecha: el banco al 12 de diciembre';
-      if (!p.chino && !p.apuntar.length && !p.mover.length && !p.importes.length) {
-        return { estado: 'ya', titulo, texto: 'ya coincide con el banco: no se toca' };
-      }
-      const li = (t) => `<li class="aplicar">${t}</li>`;
-      const dia = (iso) => esc(textoFecha(iso).replace(/ de \d{4}$/, ''));
-      return {
-        estado: 'aplicar',
-        titulo,
-        texto: `<ul class="ajustes-pasos">
-          ${p.chino ? li(`<strong>${esc(p.chino.detalle)}</strong> (${money(p.chino.monto_total)}, 11 nov): el banco la devolvió el 8 de diciembre y la cobra en
-            <strong>6 cuotas de $24,94</strong> desde diciembre ($149,64). Noviembre se paga $143 menos: <strong>$1.060,27</strong>, como dice el banco`) : ''}
-          ${p.apuntar.length ? li(`Se apunta lo que falta: ${p.apuntar.map((x) => `${esc(x.detalle)} <strong>${money(x.monto)}</strong> <small>(${dia(x.fecha)}, ${esc(x.categoria || 'sin categoría')})</small>`).join('; ')}`) : ''}
-          ${p.mover.map((x) => li(`${esc(x.gasto.detalle)} (${money(x.gasto.monto_total)}) ${x.gasto.tarjeta !== est.tarjeta ? 'pasa a la Pichincha, ' : ''}con la fecha del banco: ${dia(x.fecha)}`)).join('')}
-          ${p.importes.length ? li(`Con el importe del banco: ${p.importes.map((x) => `${esc(x.gasto.detalle)} ${money(x.gasto.monto_total)} → ${money(x.monto)}`).join('; ')}`) : ''}
-          </ul><p class="pista">El banco dice $2.515,24 de utilizado (con noviembre, $1.060,27, aún sin pagar): la app tendrá lo mismo.</p>`,
-      };
+      if (!marcados()['pichincha-movimientos-2026-12-12']) return { estado: 'nada' };
+      return revisarPichHoy('Pichincha diciembre: el combustible de $15,23 (Atimasa, 10 dic)');
     },
-    aplicar() {
-      const est = ESTADO_PICH_DIC_PARCIAL;
-      const p = planPichHoy();
-      if (p.chino) {
-        const g = p.chino;
-        registrarGastoTarjeta({
-          id: g.id, fecha: String(g.fecha).slice(0, 10), tarjeta: g.tarjeta, usuario: g.usuario, detalle: g.detalle,
-          proposito: g.proposito || '', categoria: g.categoria, tipo: 'Diferido', cuotas: REFI_CHINO.cuotas,
-          montoTotal: redondear(REFI_CHINO.cuota * REFI_CHINO.cuotas), mesInicio: REFI_CHINO.desde,
-          notas: [g.notas, 'Refinanciada por el banco el 8 dic 2026 (nota de crédito de $143): 6 cuotas de $24,94'].filter(Boolean).join(' · '), km: g.km || '',
-        });
-        const nueva = db.gastosTarjeta.find((x) => x.id === g.id);
-        if (nueva?.aplazado) upsert('gastosTarjeta', { ...nueva, aplazado: '' });
-      }
-      ponerFaltas(est, p, 'Movimientos del banco al 12 dic');
-    },
+    aplicar() { aplicarPichHoy(); },
   },
   {
     /*
@@ -16216,6 +16209,16 @@ function cupoContraBanco(est, et = estadoTarjeta(est.tarjeta)) {
   return { et, nuevas, sNuevas, fijos, sFijos, extra, pagado, pagadoPrevio, esperado, dif: redondear(et.utilizado - esperado) };
 }
 
+/** El seguro SDP con un cobro numerado por encima de su número de cobros. */
+function sdpQueSeSalta() {
+  return db.gastosTarjeta.find((g) => g.tarjeta === PI && g.tipo === 'Recurrente' && /deuda protegida/i.test(g.detalle || '')
+    && cuotasDe(g.id).some((c) => Number(c.n_cuota) > Number(g.cuotas))) || null;
+}
+function sdpNumeroDeCobros() {
+  const g = sdpQueSeSalta();
+  if (g) upsert('gastosTarjeta', { ...g, cuotas: Math.max(...cuotasDe(g.id).map((c) => Number(c.n_cuota))) });
+}
+
 /**
  * El SDP de octubre que sobra: solo si el estado del 3 de diciembre ya se ve
  * (sus dos cobros del 30 están en noviembre en la app) y el del 3 de
@@ -16257,17 +16260,38 @@ function faltasDelPeriodo(est, prefijo, { importes = false } = {}) {
   const sinTilde = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const usados = new Set();
   const rev = revisarContraBanco(est);
-  rev.faltan.filter((f) => f.tipo === 'compra').forEach((f, i) => {
+  // Lo que la app tiene en otro mes (o en otra tarjeta) y el banco cobra en este: a este mes, con la fecha del banco.
+  rev.otroMes.filter((o) => est.compras.includes(o.banco)).forEach((o) => { usados.add(o.gasto.id); plan.mover.push({ gasto: o.gasto, fecha: o.banco.fecha }); });
+  // Una gasolinera puede estar apuntada como «Gasolina» o «Combustible»: vale el importe exacto y que sea combustible.
+  const COMBUSTIBLE = /estaci|fuel|gasol|combustible|atimasa|surcompi|aeropetro|petrovelca/;
+  const esCombustible = (x) => COMBUSTIBLE.test(sinTilde(x.detalle)) || /combustible|gasolina/i.test(x.categoria || '');
+  const vistos = new Map();
+  rev.faltan.filter((f) => f.tipo === 'compra').forEach((f) => {
     const palabras = sinTilde(f.detalle).split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
     const desde = (() => { const d = new Date(`${f.fecha}T12:00:00`); d.setDate(d.getDate() - 3); return d.toISOString().slice(0, 10); })();
     const g = db.gastosTarjeta.find((x) => !usados.has(x.id) && x.tipo === 'Corriente' && Math.abs((Number(x.monto_total) || 0) - f.monto) <= 0.005
-      && enRango(x, desde, hoyLocal()) && palabras.some((w) => sinTilde(x.detalle).includes(w)));
+      && enRango(x, desde, hoyLocal()) && (palabras.some((w) => sinTilde(x.detalle).includes(w)) || (COMBUSTIBLE.test(sinTilde(f.detalle)) && esCombustible(x))));
     if (g) { usados.add(g.id); plan.mover.push({ gasto: g, fecha: f.fecha }); return; }
-    plan.apuntar.push({ ...f, id: `${prefijo}-${i + 1}`, categoria: categoriaParecida(f.detalle) });
+    /*
+     * El mismo día, un combustible que el banco no tiene por otro importe
+     * (Primax $10,23 en la app, Atimasa $15,23 en el banco, el 10 de
+     * diciembre): es la misma carga apuntada por otro valor. Se deja como el banco.
+     */
+    const otroImporte = importes && COMBUSTIBLE.test(sinTilde(f.detalle)) && rev.sobran.map((x) => x.gasto)
+      .find((x) => x && !usados.has(x.id) && x.tipo === 'Corriente' && cuotasDe(x.id).length === 1
+        && String(x.fecha).slice(0, 10) === f.fecha && esCombustible(x));
+    if (otroImporte) { usados.add(otroImporte.id); plan.importes.push({ gasto: otroImporte, monto: f.monto }); return; }
+    // El detalle sin lo que solo explica el banco: «Atimasa, gasolinera (en proceso)» → «Atimasa, gasolinera».
+    const detalle = f.detalle.replace(/\s*\((?:en proceso|\$[^)]*|\+[^)]*)\)/gi, '').trim();
+    // El identificador sale de la línea del banco (fecha e importe), no de su sitio en la lista: al volver a
+    // aplicar, otra línea que falte no puede tomar el de una ya apuntada. Dos iguales el mismo día, con su número.
+    const base = `${prefijo}-${f.fecha.slice(5)}-${Math.round(f.monto * 100)}`;
+    vistos.set(base, (vistos.get(base) || 0) + 1);
+    plan.apuntar.push({ ...f, detalle, id: vistos.get(base) > 1 ? `${base}-${vistos.get(base)}` : base, categoria: categoriaParecida(f.detalle) });
   });
   if (importes) {
-    plan.importes = rev.difImporte.filter((x) => !x.cuota && x.gasto?.tipo === 'Corriente' && cuotasDe(x.gasto.id).length === 1)
-      .map((x) => ({ gasto: x.gasto, monto: x.banco.monto }));
+    plan.importes = [...plan.importes, ...rev.difImporte.filter((x) => !x.cuota && x.gasto?.tipo === 'Corriente' && cuotasDe(x.gasto.id).length === 1)
+      .map((x) => ({ gasto: x.gasto, monto: x.banco.monto }))];
   }
   return plan;
 }
@@ -16305,6 +16329,50 @@ const compraDelChino = () => db.gastosTarjeta.find((g) => g.tarjeta === PI && /c
 function refinanciadaComoBanco(g, r) {
   const cs = cuotasDe(g.id).sort((a, b) => a.n_cuota - b.n_cuota);
   return g.tipo === 'Diferido' && cs.length === r.cuotas && cs[0].mes === r.desde && cs.every((c) => Math.abs((Number(c.monto) || 0) - r.cuota) <= 0.03);
+}
+
+/** Lo que haría el ajuste de Pichincha a la fecha (12 de diciembre). */
+function revisarPichHoy(titulo) {
+  const est = ESTADO_PICH_DIC_PARCIAL;
+  if (!db.cuentas.some((c) => c.id === est.tarjeta) || hoyLocal() < est.hasta || ultimoEstadoDeCuenta(est.tarjeta) !== est) return { estado: 'nada' };
+  const p = planPichHoy();
+  if (!p.chino && !p.apuntar.length && !p.mover.length && !p.importes.length) {
+    return { estado: 'ya', titulo, texto: 'ya coincide con el banco: no se toca' };
+  }
+  const li = (t) => `<li class="aplicar">${t}</li>`;
+  const dia = (iso) => esc(textoFecha(iso).replace(/ de \d{4}$/, ''));
+  const mesDeCompra = (g) => cuotasDe(g.id)[0]?.mes;
+  return {
+    estado: 'aplicar',
+    titulo,
+    texto: `<ul class="ajustes-pasos">
+      ${p.chino ? li(`<strong>${esc(p.chino.detalle)}</strong> (${money(p.chino.monto_total)}, 11 nov): el banco la devolvió el 8 de diciembre y la cobra en
+        <strong>6 cuotas de $24,94</strong> desde diciembre ($149,64). Noviembre se paga $143 menos: <strong>$1.060,27</strong>, como dice el banco`) : ''}
+      ${p.apuntar.length ? li(`Se apunta lo que falta: ${p.apuntar.map((x) => `${esc(x.detalle)} <strong>${money(x.monto)}</strong> <small>(${dia(x.fecha)}, ${esc(x.categoria || 'sin categoría')})</small>`).join('; ')}`) : ''}
+      ${p.mover.map((x) => li(`${esc(x.gasto.detalle)} (${money(x.gasto.monto_total)}) ${[
+    x.gasto.tarjeta !== est.tarjeta ? 'pasa a la Pichincha' : '',
+    mesDeCompra(x.gasto) !== est.mes ? `pasa a ${esc(nombreMes(est.mes).toLowerCase())}` : '',
+    String(x.gasto.fecha).slice(0, 10) !== x.fecha ? `con la fecha del banco: ${dia(x.fecha)}` : '',
+  ].filter(Boolean).join(', ')}`)).join('')}
+      ${p.importes.length ? li(`Con el importe del banco: ${p.importes.map((x) => `${esc(x.gasto.detalle)} ${money(x.gasto.monto_total)} → ${money(x.monto)}`).join('; ')}`) : ''}
+      </ul><p class="pista">El banco dice $2.515,24 de utilizado (con noviembre, $1.060,27, aún sin pagar): la app tendrá lo mismo.</p>`,
+  };
+}
+
+function aplicarPichHoy() {
+  const p = planPichHoy();
+  if (p.chino) {
+    const g = p.chino;
+    registrarGastoTarjeta({
+      id: g.id, fecha: String(g.fecha).slice(0, 10), tarjeta: g.tarjeta, usuario: g.usuario, detalle: g.detalle,
+      proposito: g.proposito || '', categoria: g.categoria, tipo: 'Diferido', cuotas: REFI_CHINO.cuotas,
+      montoTotal: redondear(REFI_CHINO.cuota * REFI_CHINO.cuotas), mesInicio: REFI_CHINO.desde,
+      notas: [g.notas, 'Refinanciada por el banco el 8 dic 2026 (nota de crédito de $143): 6 cuotas de $24,94'].filter(Boolean).join(' · '), km: g.km || '',
+    });
+    const nueva = db.gastosTarjeta.find((x) => x.id === g.id);
+    if (nueva?.aplazado) upsert('gastosTarjeta', { ...nueva, aplazado: '' });
+  }
+  ponerFaltas(ESTADO_PICH_DIC_PARCIAL, p, 'Movimientos del banco al 12 dic');
 }
 
 /** Pichincha frente a los movimientos al 12 de diciembre. */
@@ -16447,7 +16515,7 @@ const PASOS_BOLI_NOV = [
 /* --- Pichincha, estado del 3 de diciembre: qué hacer en este teléfono ----- */
 
 const MAPA_CATEGORIAS = [
-  [/estaci|fuel|aeropetro|gasol|combustible/, ['Combustible', 'Gasolina']],
+  [/estaci|fuel|aeropetro|gasol|combustible|atimasa|surcompi|petrovelca/, ['Combustible', 'Gasolina']],
   [/farmac|difare|gregorio|martha|fybeca/, ['Farmacia', 'Salud', 'Higiene y cuidado']],
   [/comisariato|supermaxi|megamaxi|montero|almacen|tia\b/, ['Viveres']],
   [/fullcarga|recarga/, ['Plan celular', 'Celular', 'Recargas', 'Telefonia']],
@@ -17194,7 +17262,7 @@ const ESTADO_PICH_DIC_PARCIAL = {
     ['2026-12-05', 'Mall del Pacífico', 2.00], ['2026-12-05', 'Sweet & Coffee', 9.35],
     ['2026-12-06', 'Gasolinera Surcompi ($10 + tarifa e IVA)', 10.23], ['2026-12-06', 'Sweet & Coffee', 3.00],
     ['2026-12-06', 'Farmacia Santa Martha', 3.50], ['2026-12-07', 'Mi Comisariato', 175.01],
-    ['2026-12-09', 'Coral Hipermercados', 8.96], ['2026-12-10', 'Atimasa (en proceso)', 15.23],
+    ['2026-12-09', 'Coral Hipermercados', 8.96], ['2026-12-10', 'Atimasa, gasolinera (en proceso)', 15.23],
     ['2026-12-10', 'K La Tejedora (en proceso)', 5.25], ['2026-12-11', 'Farmacia Santa Martha (en proceso)', 25.57],
   ].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
   cuotas: [
