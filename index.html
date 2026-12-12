@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wx1fA6gOeToFyMk+WQJHRkvLseHTpQ+BdqAAz+BLiu4='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-eQfslh6xkiMO5w4g1h9Mi59HSfR8vRz+6mCRl3ru1N8='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = '955b5e9c43';
+window.__VERSION_APP__ = '0fefcb974a';
 
 M["cerradura"] = (function () {
 /**
@@ -12970,13 +12970,24 @@ function quincenaYFin(mes, usuario) {
       && Number(i.neto) > 0)
     .filter((i) => { const m = i.mes || claveMes(i.fecha); return m >= desde && m <= mes; })
     .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
-  const quincena = pagos.find((i) => ES_QUINCENA.test(i.concepto || ''));
-  if (!quincena) return null;
-  const fin = pagos.find((i) => !ES_QUINCENA.test(i.concepto || '')
-    && Number(i.neto) >= Number(quincena.neto) * 0.5);
-  if (!fin) return null;
-  const parte = (i) => ({ monto: redondear(Number(i.neto)), fecha: i.fecha, concepto: i.concepto });
-  return { quincena: parte(quincena), fin: parte(fin) };
+  /*
+   * Quincena es lo que se llama así o, si se llama solo «Sueldo», lo cobrado
+   * hasta el día 20; fin de mes, lo de después. Lo que trae el banco se
+   * apunta como «Sueldo» (La Fabril, el 18 y el 27): por el nombre no había
+   * quincena y se caía en la mediana de meses sueltos, con sueldos de 2025.
+   */
+  const esQuincena = (i) => ES_QUINCENA.test(i.concepto || '')
+    || (!/fin de mes/i.test(i.concepto || '') && Number(String(i.fecha || '').slice(8, 10)) <= 20);
+  const fines = pagos.filter((i) => !esQuincena(i));
+  // Las dos partes, cada una de al menos la mitad de la otra: un cobro pequeño no es medio sueldo.
+  for (const quincena of pagos.filter(esQuincena)) {
+    const fin = fines.find((i) => Number(i.neto) >= Number(quincena.neto) * 0.5 && Number(quincena.neto) >= Number(i.neto) * 0.5);
+    if (fin) {
+      const parte = (i) => ({ monto: redondear(Number(i.neto)), fecha: i.fecha, concepto: i.concepto });
+      return { quincena: parte(quincena), fin: parte(fin) };
+    }
+  }
+  return null;
 }
 
 /**
