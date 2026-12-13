@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-eQfslh6xkiMO5w4g1h9Mi59HSfR8vRz+6mCRl3ru1N8='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8vafCoBk+rOakIkiRo/zZDD7olXX3lwv0x1aKM0wzGM='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = '0fefcb974a';
+window.__VERSION_APP__ = '02f36427b9';
 
 M["cerradura"] = (function () {
 /**
@@ -13006,6 +13006,19 @@ function sueldoEsperado(mes, usuario = 'J') {
       ...partes,
     };
   }
+  /*
+   * El sueldo es fijo: un mes sin quincena ni fin de mes apuntados (agosto,
+   * septiembre, octubre de 2026) vale lo de la quincena y el fin de mes más
+   * cercanos que vienen después, hasta 4 meses y nunca después de hoy. Antes
+   * caía en la mediana de los meses con sueldo, que eran los de 2025
+   * (≈$1.367), y el sueldo de esos meses salía por debajo del de verdad.
+   */
+  for (let k = 1; k <= 4; k += 1) {
+    const m = sumarMeses(mes, k);
+    if (m > mesActual()) break;
+    const despues = quincenaYFin(m, usuario);
+    if (despues) return { monto: redondear(despues.quincena.monto + despues.fin.monto), base: 'quincena', posterior: true, ...despues };
+  }
   const previos = [];
   for (let i = 1; i <= 24 && previos.length < 6; i += 1) {
     const v = sueldoCobrado(sumarMeses(mes, -i), usuario);
@@ -18458,7 +18471,7 @@ function seccionSueldo(mes, usuario) {
     : c.esperado.base === 'quincena'
       ? `Sueldo esperado: ${money(c.esperado.monto)} = quincena de ${money(c.esperado.quincena.monto)}
         (${esc(textoFecha(c.esperado.quincena.fecha))}) + fin de mes de ${money(c.esperado.fin.monto)}
-        (${esc(textoFecha(c.esperado.fin.fecha))}), los últimos cobrados.`
+        (${esc(textoFecha(c.esperado.fin.fecha))}), ${c.esperado.posterior ? 'los más cercanos: este mes no tiene sueldo apuntado y el sueldo es fijo' : 'los últimos cobrados'}.`
     : c.esperado.base === 'mediana'
       ? `Sueldo esperado: ${money(c.esperado.monto)}, la mediana de tus últimos ${c.esperado.meses} meses con sueldo. Si no es, cámbialo.`
       : 'Sin sueldo esperado: se usa solo lo cobrado.'}
