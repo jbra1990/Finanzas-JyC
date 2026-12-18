@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8vafCoBk+rOakIkiRo/zZDD7olXX3lwv0x1aKM0wzGM='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Q2c6NahJ7L00wmFwrVFhhL3zTK6yHJu1rmNftcmojQo='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = '02f36427b9';
+window.__VERSION_APP__ = '07515bdd26';
 
 M["cerradura"] = (function () {
 /**
@@ -15974,6 +15974,49 @@ const AJUSTES = [
   },
   {
     /*
+     * Bolivariano a la fecha, con los movimientos del banco al 17 de
+     * diciembre (ver ESTADO_BOLI_DIC_17): Disney Plus bajó a $11,49 + IVA
+     * $1,72 = $13,21 (la app lo tenía en $19,54); K193 La Tejedora (KFC) no
+     * es combustible; y se apunta o se pasa a su sitio lo que falte.
+     */
+    id: 'bolivariano-movimientos-2026-12-17',
+    revisar() {
+      const est = ESTADO_BOLI_DIC_17;
+      if (!db.cuentas.some((c) => c.id === est.tarjeta) || hoyLocal() < est.hasta || ultimoEstadoDeCuenta(est.tarjeta) !== est) return { estado: 'nada' };
+      const p = planBoliDic17();
+      const titulo = 'Bolivariano a la fecha: el banco al 17 de diciembre';
+      if (!p.disney.length && !p.k193 && !p.apuntar.length && !p.mover.length && !p.importes.length) {
+        return { estado: 'ya', titulo, texto: 'ya coincide con el banco: no se toca' };
+      }
+      const li = (t) => `<li class="aplicar">${t}</li>`;
+      const dia = (iso) => esc(textoFecha(iso).replace(/ de \d{4}$/, ''));
+      return {
+        estado: 'aplicar',
+        titulo,
+        texto: `<ul class="ajustes-pasos">
+          ${p.disney.length ? li(`<strong>Disney Plus</strong> bajó de precio: $11,49 + IVA $1,72 = <strong>$13,21</strong> (en la app, ${money(p.disney[0].monto)})
+            desde ${esc(nombreMes(p.disney[0].mes).toLowerCase())}`) : ''}
+          ${p.k193 ? li(`${esc(p.k193.detalle)} (${money(p.k193.monto_total)}, 5 dic) no es combustible: pasa a <strong>${esc(p.categoriaK193)}</strong>, como tu «Kfc» de Pichincha`) : ''}
+          ${p.apuntar.length ? li(`Se apunta lo que falta: ${p.apuntar.map((x) => `${esc(x.detalle)} <strong>${money(x.monto)}</strong> <small>(${dia(x.fecha)}, ${esc(x.categoria || 'sin categoría')})</small>`).join('; ')}`) : ''}
+          ${p.mover.map((x) => li(`${esc(x.gasto.detalle)} (${money(x.gasto.monto_total)}) pasa a la Bolivariano, diciembre, con la fecha del banco: ${dia(x.fecha)}`)).join('')}
+          ${p.importes.length ? li(`Con el importe del banco: ${p.importes.map((x) => `${esc(x.gasto.detalle)} ${money(x.gasto.monto_total)} → ${money(x.monto)}`).join('; ')}`) : ''}
+          </ul><p class="pista">El banco dice $489,05 de utilizado (noviembre ya pagado) y $100,20 de diciembre: la app tendrá lo mismo.</p>`,
+      };
+    },
+    aplicar() {
+      const p = planBoliDic17();
+      p.disney.forEach((c) => upsert('cuotas', { ...c, monto: DISNEY_DIC }));
+      const d = disney();
+      if (d && p.disney.length) upsert('gastosTarjeta', { ...d, monto_total: redondear(cuotasDe(d.id).reduce((t, c) => t + (Number(c.monto) || 0), 0)) });
+      if (p.k193) {
+        upsert('gastosTarjeta', { ...p.k193, categoria: p.categoriaK193 });
+        cuotasDe(p.k193.id).forEach((c) => upsert('cuotas', { ...c, categoria: p.categoriaK193 }));
+      }
+      ponerFaltas(ESTADO_BOLI_DIC_17, p, 'Movimientos del banco al 17 dic');
+    },
+  },
+  {
+    /*
      * Bolivariano a la fecha, con los movimientos del banco al 7 de diciembre
      * (ver ESTADO_BOLI_DIC_PARCIAL): apunta lo que falte (o lo pasa a esta
      * tarjeta y a su fecha si se apuntó en otra o en otro día) y le pone a
@@ -16397,6 +16440,29 @@ function aplicarPichHoy() {
     if (nueva?.aplazado) upsert('gastosTarjeta', { ...nueva, aplazado: '' });
   }
   ponerFaltas(ESTADO_PICH_DIC_PARCIAL, p, 'Movimientos del banco al 12 dic');
+}
+
+/** Disney Plus desde diciembre de 2026: $11,49 + IVA $1,72. */
+const DISNEY_DIC = 13.21;
+/** Bolivariano frente a los movimientos al 17 de diciembre. */
+function planBoliDic17() {
+  const est = ESTADO_BOLI_DIC_17;
+  const d = disney();
+  // Disney de diciembre en adelante con otro importe: se cambian antes de comparar, si no saldría como «falta» y «por cobrar».
+  const cambiaDisney = d ? cuotasDe(d.id).filter((c) => c.mes >= est.mes && !centavo(c.monto, DISNEY_DIC)).sort((a, b) => a.mes.localeCompare(b.mes)) : [];
+  // K193 La Tejedora es el KFC de La Tejedora: con la categoría de tu «Kfc», o Restaurantes.
+  const k193 = db.gastosTarjeta.find((g) => g.tarjeta === est.tarjeta && /k193/i.test(g.detalle || '') && enRango(g, '2026-12-03', '2026-12-08')
+    && /combustible|gasolina/i.test(g.categoria || '')) || null;
+  const activas = new Set(db.categorias.filter((c) => c.activa !== 'No').map((c) => c.nombre));
+  const kfc = db.gastosTarjeta.filter((g) => /^kfc\b/i.test(g.detalle || '') && activas.has(g.categoria) && !/combustible|gasolina/i.test(g.categoria))
+    .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))[0];
+  const categoriaK193 = kfc?.categoria || ['Restaurantes', 'Aperitivos'].find((c) => activas.has(c)) || 'Restaurantes';
+  // Lo que falte, mirado ya con Disney a $13,21 (así no sale como «falta»).
+  const antes = cambiaDisney.map((c) => ({ c, monto: c.monto }));
+  antes.forEach(({ c }) => { c.monto = DISNEY_DIC; });
+  const faltas = faltasDelPeriodo(est, 'AJ-BOLI-2026-12-17', { importes: true });
+  antes.forEach(({ c, monto }) => { c.monto = monto; });
+  return { disney: antes.map(({ c, monto }) => ({ ...c, monto })), k193, categoriaK193, ...faltas };
 }
 
 /** Pichincha frente a los movimientos al 12 de diciembre. */
@@ -17295,8 +17361,29 @@ const ESTADO_PICH_DIC_PARCIAL = {
     ['2026-12-11', 'Autorepuestos del Chino 2/6', 55.46], ['2026-12-12', 'T Ventas 6/6 (final)', 14.95],
   ].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
 };
+/*
+ * Bolivariano, los movimientos del banco al 17 de diciembre de 2026 (el
+ * período abierto, que cierra el 31): Anthropic ($20 + IVA $3, el 1), Apple
+ * ($5,99 + IVA $0,90, el 2), Smart Fit 7/12 ($30, el 3), K193 La Tejedora
+ * ($7,75, el 5), Europcar 2/6 ($18,14 de capital + $1,21 de interés, el 11)
+ * y Disney Plus, que bajó a $11,49 + IVA $1,72 (el 16): $100,20, el pago de
+ * contado. Noviembre ($343,90) se pagó el 12. La nube (el 23) aún no.
+ */
+const ESTADO_BOLI_DIC_17 = {
+  id: 'bolivariano-movimientos-2026-12-17', tarjeta: 'TC-BOLI', mes: '2026-12', desde: '2026-12-01', hasta: '2026-12-17',
+  corte: '17 dic, a la fecha', parcial: true, soloLoCobrado: true, total: 100.20,
+  // Utilizado $489,05, disponible $5.510,95 de $6.000: diciembre ($100,20), lo que falta de Smart Fit ($150), el capital que falta de Europcar y los demás diferidos.
+  utilizado: 489.05, cupo: 6000, notaCupo: 'noviembre ya pagado',
+  nota: 'Los movimientos del banco del 1 al 17 de diciembre. La nube (el 23) el banco aún no la cobra: no se compara.',
+  compras: [['2026-12-05', 'K193 La Tejedora', 7.75]].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
+  cuotas: [
+    ['2026-12-01', 'Anthropic ($20 + IVA $3)', 23.00], ['2026-12-02', 'Apple ($5,99 + IVA $0,90)', 6.89],
+    ['2026-12-03', 'Smart Fit Pacífico, diferido 7/12', 30.00], ['2026-12-11', 'Europcar 2/6 ($18,14 + interés $1,21)', 19.35],
+    ['2026-12-16', 'Disney Plus ($11,49 + IVA $1,72)', 13.21],
+  ].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
+};
 const ESTADOS_DE_CUENTA = [ESTADO_PICH_SEP, ESTADO_PICH_NOV, ESTADO_PICH_NOV_PARCIAL, ESTADO_PICH_DIC, ESTADO_PICH_DIC_PARCIAL, ESTADO_BOLI_OCT, ESTADO_BOLI_NOV_PARCIAL, ESTADO_BOLI_NOV,
-  ESTADO_BOLI_DIC_PARCIAL];
+  ESTADO_BOLI_DIC_PARCIAL, ESTADO_BOLI_DIC_17];
 
 // Un estado de cuenta vale desde su última fecha: antes, el banco aún no lo había dado.
 const yaEmitido = (e) => e.hasta <= hoyLocal();
