@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Q2c6NahJ7L00wmFwrVFhhL3zTK6yHJu1rmNftcmojQo='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-OOHH901xsYNMFYqz4Fquw4KrutffMxZ7prVtZT5fo7U='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = '07515bdd26';
+window.__VERSION_APP__ = 'e4c57d5ab8';
 
 M["cerradura"] = (function () {
 /**
@@ -5870,6 +5870,15 @@ function estadoTarjeta(tarjetaId, mesRef = mesActual()) {
     partes.futuro += saldo;
     return { gasto, saldo, enCuotas, interes: redondear(enCuotas - saldo), cuotas: cuotas.length };
   });
+  // Lo abonado para un mes que aún no se paga ya no se debe (ver `abonosDeTarjeta`).
+  const abonos = abonosDeTarjeta(tarjetaId).filter((a) => a.mes >= previo && !(a.mes === previo && previoPagado) && !pagoDeTarjeta(tarjetaId, a.mes));
+  abonos.forEach((a) => {
+    utilizado -= a.monto;
+    // De quien más debe, para que lo de cada uno siga sumando el total.
+    const quien = Object.entries(porUsuario).sort((x, y) => y[1] - x[1])[0]?.[0] || 'J';
+    porUsuario[quien] = (porUsuario[quien] || 0) - a.monto;
+    partes[a.mes === previo ? 'previo' : (a.mes === mesRef ? 'actual' : 'futuro')] -= a.monto;
+  });
   utilizado = redondear(utilizado);
   return {
     tarjeta,
@@ -5884,8 +5893,28 @@ function estadoTarjeta(tarjetaId, mesRef = mesActual()) {
     partes: Object.fromEntries(Object.entries(partes).map(([k, v]) => [k, redondear(v)])),
     cuentan,
     capitalPendiente,
+    abonos,
     porCobrar: porCobrar.sort((a, b) => a.dia - b.dia),
   };
+}
+
+/**
+ * Abonos a una tarjeta: dinero que entró a la tarjeta además del pago de un
+ * mes y que el banco descuenta del pago del mes que viene (los $1,25 que
+ * Banco Pichincha debitó el 18 de diciembre, junto al pago de noviembre). Es
+ * un «Pago de tarjeta» con `ref_id` «TARJETA:MES:abono», el mes del que se
+ * descuenta. Mientras ese mes no se paga, baja el cupo utilizado y lo que hay
+ * que pagar.
+ */
+function abonosDeTarjeta(tarjetaId) {
+  const pre = `${tarjetaId}:`;
+  return db.movimientos.filter((m) => m.tipo === 'Pago de tarjeta' && m.cuenta_destino === tarjetaId
+    && String(m.ref_id || '').startsWith(pre) && String(m.ref_id).endsWith(':abono'))
+    .map((m) => ({ mov: m, mes: String(m.ref_id).slice(pre.length, pre.length + 7), monto: redondear(Number(m.monto) || 0) }));
+}
+/** Lo abonado que se descuenta del pago de un mes. */
+function abonoDelMes(tarjetaId, mes) {
+  return redondear(abonosDeTarjeta(tarjetaId).filter((a) => a.mes === mes).reduce((t, a) => t + a.monto, 0));
 }
 
 /** Total a pagar de una tarjeta en un mes concreto. */
@@ -5925,10 +5954,10 @@ function totalPorDiferir(tarjetaId, mes, usuario = 'ambos') {
     .reduce((s, f) => s + f.cuota.monto, 0));
 }
 
-/** Lo que de verdad toca pagar del mes: el consumo menos lo que se va a diferir. */
+/** Lo que de verdad toca pagar del mes: el consumo menos lo que se va a diferir y lo ya abonado. */
 function aPagarAhora(tarjetaId, mes, usuario = 'ambos') {
   return redondear(pagoDelMes(tarjetaId, mes, usuario)
-    - totalPorDiferir(tarjetaId, mes, usuario));
+    - totalPorDiferir(tarjetaId, mes, usuario) - (usuario === 'ambos' ? abonoDelMes(tarjetaId, mes) : 0));
 }
 
 /**
@@ -8291,7 +8320,7 @@ function yaApuntado({ fecha, monto, detalle, usuario, excluir = '' }) {
   return comprasComparables().find((x) => x.clave !== excluir && mismaCompra(nuevo, x)) || null;
 }
 
-return { CLAVE_NO_REPETIDOS, DESVIO_GRAVE, ES_FINANCIACION, HORMIGA, MANTENIMIENTOS, MESES_HABITO, NIVELES, NO_ES_INGRESO, PIEZAS, TOPES, aPagarAhora, acumuladoHistorico, ahorradoAl, añosDisponibles, buscarEnElCarro, buscarHistorial, calcularPoliza, clasificarMantenimiento, clasificarMantenimientos, claveEstadoCuenta, claveMes, comprobacionDelMes, comprometidoEnMes, comprometidoProximos, costoTipico, cuotaFrancesa, cuotaPendiente, detalleDeCategoria, detalleDeGastos, deudaTotalTarjetas, diaDeCobro, diasEntre, difMeses, diferidosVigentes, dondeRecortar, entreRecargas, esFinanciacion, esIngresoReal, estadoMantenimientos, estadoTarjeta, eventosVehiculo, fechaAlKilometraje, fechaPagoCompra, fechaPagoMes, gastoDeMantenimiento, gastoHormiga, gastosEnMeses, guardarNivel, guardarPlanMantenimiento, hormigaPorCategoria, hoyLocal, ingresoDelMes, intervalosReales, isoLocal, kmEnFecha, kmEstimadoEnFecha, kmPorMes, lecturasParaMedir, lecturasRevisadas, marcarNoRepetidos, matrizCategoriaMes, mesActual, mesDeFacturacion, mesesConDatos, money, moneyCorto, moneyHTML, movimientosDeCuenta, nivelDe, nivelEsMio, nombreMes, odometroHoy, otrosArreglos, pagoDeTarjeta, pagoDelMes, patrimonioNeto, planesMantenimiento, planificarCuotas, porDiferir, posiblesRepetidos, presupuestoVsReal, rangoMeses, realismoDeTopes, recorridoCombustible, recorridosQueNoEncajan, redondear, rendimientoProyectado, repartirCuotas, saldoCuenta, saldoDeCapital, serieMensual, sumarDias, sumarMeses, textoCorte, textoFecha, topesDelMes, totalAhorrado, totalInvertido, totalPorCategoria, totalPorDiferir, totalPorUsuario, trabajosDe, umbralAviso, yaApuntado };
+return { CLAVE_NO_REPETIDOS, DESVIO_GRAVE, ES_FINANCIACION, HORMIGA, MANTENIMIENTOS, MESES_HABITO, NIVELES, NO_ES_INGRESO, PIEZAS, TOPES, aPagarAhora, abonoDelMes, abonosDeTarjeta, acumuladoHistorico, ahorradoAl, añosDisponibles, buscarEnElCarro, buscarHistorial, calcularPoliza, clasificarMantenimiento, clasificarMantenimientos, claveEstadoCuenta, claveMes, comprobacionDelMes, comprometidoEnMes, comprometidoProximos, costoTipico, cuotaFrancesa, cuotaPendiente, detalleDeCategoria, detalleDeGastos, deudaTotalTarjetas, diaDeCobro, diasEntre, difMeses, diferidosVigentes, dondeRecortar, entreRecargas, esFinanciacion, esIngresoReal, estadoMantenimientos, estadoTarjeta, eventosVehiculo, fechaAlKilometraje, fechaPagoCompra, fechaPagoMes, gastoDeMantenimiento, gastoHormiga, gastosEnMeses, guardarNivel, guardarPlanMantenimiento, hormigaPorCategoria, hoyLocal, ingresoDelMes, intervalosReales, isoLocal, kmEnFecha, kmEstimadoEnFecha, kmPorMes, lecturasParaMedir, lecturasRevisadas, marcarNoRepetidos, matrizCategoriaMes, mesActual, mesDeFacturacion, mesesConDatos, money, moneyCorto, moneyHTML, movimientosDeCuenta, nivelDe, nivelEsMio, nombreMes, odometroHoy, otrosArreglos, pagoDeTarjeta, pagoDelMes, patrimonioNeto, planesMantenimiento, planificarCuotas, porDiferir, posiblesRepetidos, presupuestoVsReal, rangoMeses, realismoDeTopes, recorridoCombustible, recorridosQueNoEncajan, redondear, rendimientoProyectado, repartirCuotas, saldoCuenta, saldoDeCapital, serieMensual, sumarDias, sumarMeses, textoCorte, textoFecha, topesDelMes, totalAhorrado, totalInvertido, totalPorCategoria, totalPorDiferir, totalPorUsuario, trabajosDe, umbralAviso, yaApuntado };
 })();
 
 M["charts"] = (function () {
@@ -15974,6 +16003,66 @@ const AJUSTES = [
   },
   {
     /*
+     * Pichincha al 18 de diciembre (ver ESTADO_PICH_DIC_18): noviembre
+     * ($1.060,27) se pagó el 18 desde Banco del Pacífico 1, y ese día Banco
+     * Pichincha debitó además $1,25 de su cuenta para la tarjeta: un abono que
+     * el banco descuenta del pago de diciembre y que ya baja el cupo. También
+     * deja «Atimasa (en proceso)» como «Atimasa», en Combustible, y apunta lo
+     * del período que falte.
+     */
+    id: 'pichincha-pago-noviembre-2026-12-18',
+    revisar() {
+      const est = ESTADO_PICH_DIC_18;
+      if (!db.cuentas.some((c) => c.id === est.tarjeta) || hoyLocal() < est.hasta || ultimoEstadoDeCuenta(est.tarjeta) !== est) return { estado: 'nada' };
+      const p = planPich18();
+      const titulo = 'Pichincha: el pago de noviembre y el abono de $1,25 (18 dic)';
+      if (!p.pago && !p.abono && !p.limpiar.length && !p.apuntar.length && !p.mover.length && !p.importes.length) {
+        return { estado: 'ya', titulo, texto: 'ya coincide con el banco: no se toca' };
+      }
+      const li = (t) => `<li class="aplicar">${t}</li>`;
+      const dia = (iso) => esc(textoFecha(iso).replace(/ de \d{4}$/, ''));
+      return {
+        estado: 'aplicar',
+        titulo,
+        texto: `<ul class="ajustes-pasos">
+          ${p.pago ? li(`Pago de noviembre: <strong>$1.060,27</strong> desde ${esc(p.pago.nombre)}, el 18 de diciembre`) : ''}
+          ${p.abono ? li(`Abono de <strong>$1,25</strong> desde ${esc(p.abono.nombre)} (18 dic): sale de esa cuenta, baja el cupo utilizado y se descuenta del pago de diciembre`) : ''}
+          ${p.limpiar.map((x) => li(`«${esc(x.gasto.detalle)}» (${money(x.gasto.monto_total)}) → «${esc(x.detalle)}», en ${esc(x.categoria || 'sin categoría')}`)).join('')}
+          ${p.apuntar.length ? li(`Se apunta lo que falta: ${p.apuntar.map((x) => `${esc(x.detalle)} <strong>${money(x.monto)}</strong> <small>(${dia(x.fecha)}, ${esc(x.categoria || 'sin categoría')})</small>`).join('; ')}`) : ''}
+          ${p.mover.map((x) => li(`${esc(x.gasto.detalle)} (${money(x.gasto.monto_total)}) pasa a la Pichincha, diciembre, con la fecha del banco: ${dia(x.fecha)}`)).join('')}
+          ${p.importes.length ? li(`Con el importe del banco: ${p.importes.map((x) => `${esc(x.gasto.detalle)} ${money(x.gasto.monto_total)} → ${money(x.monto)}`).join('; ')}`) : ''}
+          </ul><p class="pista">Con eso la app queda como el banco: $1.495,08 de utilizado, contando Bikeshop y Difare del 18, que el banco aún tiene en proceso.</p>`,
+      };
+    },
+    aplicar() {
+      const est = ESTADO_PICH_DIC_18;
+      const p = planPich18();
+      if (p.pago) {
+        db.cuotas.forEach((c) => {
+          if (c.tarjeta !== est.tarjeta || c.mes !== '2026-11' || c.pagado === 'Si') return;
+          if (db.gastosTarjeta.find((g) => g.id === c.gasto_id)?.aplazado === 'Si') return;
+          upsert('cuotas', { ...c, pagado: 'Si' });
+        });
+        upsert('movimientos', {
+          id: 'AJ-PAGO-TC-PICH-2026-11', fecha: '2026-12-18', tipo: 'Pago de tarjeta', cuenta_origen: p.pago.cuenta, cuenta_destino: est.tarjeta,
+          monto: 1060.27, descripcion: 'Pago TC Pichincha — Noviembre 2026', ref_id: `${est.tarjeta}:2026-11`,
+        });
+      }
+      if (p.abono) {
+        upsert('movimientos', {
+          id: 'AJ-ABONO-TC-PICH-2026-12', fecha: '2026-12-18', tipo: 'Pago de tarjeta', cuenta_origen: p.abono.cuenta, cuenta_destino: est.tarjeta,
+          monto: 1.25, descripcion: 'Débito del banco a la TC Pichincha con el pago de noviembre: se descuenta del pago de diciembre', ref_id: `${est.tarjeta}:2026-12:abono`,
+        });
+      }
+      p.limpiar.forEach((x) => {
+        upsert('gastosTarjeta', { ...x.gasto, detalle: x.detalle, categoria: x.categoria });
+        cuotasDe(x.gasto.id).forEach((c) => upsert('cuotas', { ...c, categoria: x.categoria }));
+      });
+      ponerFaltas(est, p, 'Movimientos del banco al 18 dic');
+    },
+  },
+  {
+    /*
      * Bolivariano a la fecha, con los movimientos del banco al 17 de
      * diciembre (ver ESTADO_BOLI_DIC_17): Disney Plus bajó a $11,49 + IVA
      * $1,72 = $13,21 (la app lo tenía en $19,54); K193 La Tejedora (KFC) no
@@ -16269,11 +16358,13 @@ function cupoContraBanco(est, et = estadoTarjeta(est.tarjeta)) {
   // El estado anterior, sin pagar el día del banco (`previoSinPagar`): si se paga después, sale del cupo.
   const ant = est.previoSinPagar;
   const pagadoPrevio = ant && pagoDeTarjeta(est.tarjeta, ant.mes) ? ant.total : 0;
+  // Los abonos a la tarjeta desde ese día (ver `abonosDeTarjeta`): la app ya los descuenta y el banco aún no.
+  const abonado = suma((et.abonos || []).filter((a) => String(a.mov.fecha).slice(0, 10) >= est.hasta), (a) => a.monto);
   const sNuevas = suma(nuevas, (g) => Number(g.monto_total) || 0);
   const sFijos = suma(fijos, (c) => Number(c.monto) || 0);
   const sExtra = suma(extra, (x) => x.monto);
-  const esperado = redondear(est.utilizado + sNuevas + sFijos + sExtra - pagado - pagadoPrevio);
-  return { et, nuevas, sNuevas, fijos, sFijos, extra, pagado, pagadoPrevio, esperado, dif: redondear(et.utilizado - esperado) };
+  const esperado = redondear(est.utilizado + sNuevas + sFijos + sExtra - pagado - pagadoPrevio - abonado);
+  return { et, nuevas, sNuevas, fijos, sFijos, extra, pagado, pagadoPrevio, abonado, esperado, dif: redondear(et.utilizado - esperado) };
 }
 
 /** El seguro SDP con un cobro numerado por encima de su número de cobros. */
@@ -16463,6 +16554,25 @@ function planBoliDic17() {
   const faltas = faltasDelPeriodo(est, 'AJ-BOLI-2026-12-17', { importes: true });
   antes.forEach(({ c, monto }) => { c.monto = monto; });
   return { disney: antes.map(({ c, monto }) => ({ ...c, monto })), k193, categoriaK193, ...faltas };
+}
+
+/** Pichincha al 18 de diciembre: el pago de noviembre, el abono de $1,25 y lo que falte. */
+function planPich18() {
+  const est = ESTADO_PICH_DIC_18;
+  const banco = (re, id) => db.cuentas.find((c) => c.id === id) || db.cuentas.find((c) => c.tipo !== 'Tarjeta' && re.test(c.nombre || ''));
+  const pac = banco(/pac[ií]fico/i, 'PACIFICO-1');
+  const pich = banco(/pichincha/i, 'BCO-PICH');
+  const pago = !pagoDeTarjeta(est.tarjeta, '2026-11') && pac ? { cuenta: pac.id, nombre: pac.nombre } : null;
+  const yaAbono = db.movimientos.some((m) => m.id === 'AJ-ABONO-TC-PICH-2026-12' || (m.tipo === 'Pago de tarjeta' && m.cuenta_destino === est.tarjeta
+    && String(m.ref_id || '').endsWith(':abono') && centavo(m.monto, 1.25)));
+  const abono = !yaAbono && pich ? { cuenta: pich.id, nombre: pich.nombre } : null;
+  // Lo apuntado por el ajuste con lo que solo explicaba el banco: «Atimasa (en proceso)», sin categoría.
+  const limpiar = db.gastosTarjeta.filter((g) => g.tarjeta === est.tarjeta && /\(en proceso\)/i.test(g.detalle || ''))
+    .map((g) => {
+      const detalle = String(g.detalle).replace(/\s*\(en proceso\)/gi, '').trim();
+      return { gasto: g, detalle, categoria: g.categoria || categoriaParecida(detalle) };
+    });
+  return { pago, abono, limpiar, ...faltasDelPeriodo(est, 'AJ-PICH-2026-12-18', { importes: true }) };
 }
 
 /** Pichincha frente a los movimientos al 12 de diciembre. */
@@ -17382,7 +17492,44 @@ const ESTADO_BOLI_DIC_17 = {
     ['2026-12-16', 'Disney Plus ($11,49 + IVA $1,72)', 13.21],
   ].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
 };
-const ESTADOS_DE_CUENTA = [ESTADO_PICH_SEP, ESTADO_PICH_NOV, ESTADO_PICH_NOV_PARCIAL, ESTADO_PICH_DIC, ESTADO_PICH_DIC_PARCIAL, ESTADO_BOLI_OCT, ESTADO_BOLI_NOV_PARCIAL, ESTADO_BOLI_NOV,
+/*
+ * Pichincha, los movimientos del banco al 18 de diciembre de 2026 (del 3 al
+ * 18; diciembre en la app): las doce compras hasta el 11, Carl's Jr ($12,18,
+ * el 14), Atimasa ($10,23, el 16) y, el 18 y aún en proceso, Bikeshop
+ * ($9,53) y Difare ($9,42): $337,78; y cinco cuotas cobradas ($323,25).
+ * «Consumos a la fecha», $661,03. Metalhierro 5/6, Bikeshop 2/6 y el seguro
+ * SDP el banco aún no los cobra (`soloLoCobrado`).
+ */
+const ESTADO_PICH_DIC_18 = {
+  id: 'pichincha-pago-noviembre-2026-12-18', tarjeta: PI, mes: '2026-12', desde: '2026-12-03', hasta: '2026-12-18',
+  corte: '18 dic, a la fecha', parcial: true, soloLoCobrado: true, total: 661.03,
+  /*
+   * El banco, el 18 antes del pago: utilizado $2.537,65, disponible
+   * $6.462,35; noviembre por pagar, $1.060,27. Bikeshop y Difare del 18 aún
+   * no están en el utilizado ($18,95). Noviembre se pagó ese día, y con él el
+   * abono de $1,25 desde Banco Pichincha.
+   */
+  utilizado: 2537.65, cupo: 9000, notaCupo: 'antes del pago de noviembre', previoSinPagar: { mes: '2026-11', total: 1060.27 },
+  cupoExtra: [{ texto: 'Bikeshop y Difare del 18, en proceso: el banco aún no los suma', monto: 18.95 }],
+  nota: 'Los movimientos del banco del 3 al 18 de diciembre. Las cuotas que el banco cobra más adelante en el mes no se comparan.',
+  compras: [
+    ['2026-12-03', 'Fuel Marina ($10 + tarifa e IVA)', 10.23], ['2026-12-04', 'Pinto Manta', 28.09],
+    ['2026-12-05', 'Mall del Pacífico', 2.00], ['2026-12-05', 'Sweet & Coffee', 9.35],
+    ['2026-12-06', 'Gasolinera Surcompi ($10 + tarifa e IVA)', 10.23], ['2026-12-06', 'Sweet & Coffee', 3.00],
+    ['2026-12-06', 'Farmacia Santa Martha', 3.50], ['2026-12-07', 'Mi Comisariato', 175.01],
+    ['2026-12-09', 'Coral Hipermercados', 8.96], ['2026-12-10', 'Atimasa, gasolinera ($15 + tarifa e IVA)', 15.23],
+    ['2026-12-10', 'K La Tejedora', 5.25], ['2026-12-11', 'Farmacia Santa Martha', 25.57],
+    ['2026-12-14', "Carl's Jr Manta", 12.18], ['2026-12-16', 'Atimasa, gasolinera (en proceso)', 10.23],
+    ['2026-12-18', 'Bikeshop (en proceso)', 9.53], ['2026-12-18', 'Difare (en proceso)', 9.42],
+  ].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
+  cuotas: [
+    ['2026-12-07', 'Dif con internacional online 12/12 (final)', 173.34],
+    ['2026-12-08', 'Diferido consumo nacional 1/6: Autorepuestos del Chino refinanciada', 24.94],
+    ['2026-12-11', 'Autorepuestos del Chino 2/6', 55.46], ['2026-12-12', 'T Ventas 6/6 (final)', 14.95],
+    ['2026-12-13', 'Dacar Collision Center 2/6', 54.56],
+  ].map(([fecha, detalle, monto]) => ({ fecha, detalle, monto })),
+};
+const ESTADOS_DE_CUENTA = [ESTADO_PICH_SEP, ESTADO_PICH_NOV, ESTADO_PICH_NOV_PARCIAL, ESTADO_PICH_DIC, ESTADO_PICH_DIC_PARCIAL, ESTADO_PICH_DIC_18, ESTADO_BOLI_OCT, ESTADO_BOLI_NOV_PARCIAL, ESTADO_BOLI_NOV,
   ESTADO_BOLI_DIC_PARCIAL, ESTADO_BOLI_DIC_17];
 
 // Un estado de cuenta vale desde su última fecha: antes, el banco aún no lo había dado.
@@ -20074,7 +20221,7 @@ M["views/tarjetas"] = (function () {
 /** Vista «Tarjetas»: cupo, consumo del mes, diferidos vivos y movimientos. */
 
 const {db, tarjetas, eliminar, guardar, quitarCuotas, upsert} = M["store"];
-const {mesActual, nombreMes, money, moneyHTML, sumarMeses, rangoMeses, estadoTarjeta, pagoDelMes, diferidosVigentes, cuotaPendiente, redondear, fechaPagoMes, fechaPagoCompra, textoFecha, pagoDeTarjeta, comprobacionDelMes, claveEstadoCuenta, totalPorDiferir, posiblesRepetidos, marcarNoRepetidos} = M["calc"];
+const {mesActual, nombreMes, money, moneyHTML, sumarMeses, rangoMeses, estadoTarjeta, pagoDelMes, diferidosVigentes, cuotaPendiente, redondear, fechaPagoMes, fechaPagoCompra, textoFecha, pagoDeTarjeta, comprobacionDelMes, claveEstadoCuenta, totalPorDiferir, abonosDeTarjeta, posiblesRepetidos, marcarNoRepetidos} = M["calc"];
 const {columnas, dona, alRedimensionar} = M["charts"];
 const {esc, $, $$, segmentado, confirmar, aNumero, notaFila, marcaNota, notaTexto, centrarElegido, modal, brindis} = M["ui"];
 const {formGastoTarjeta, formPagoTarjeta, formDiferir} = M["forms"];
@@ -20195,7 +20342,10 @@ function render(raiz) {
   // Lo marcado «por diferir» sigue contando como consumo del mes —el banco lo
   // factura— pero no entra en lo que se paga ahora.
   const aplazado = totalPorDiferir(t.id, mes, 'ambos');
-  const aPagar = redondear(pagoTotal - aplazado);
+  // Lo ya abonado a la tarjeta para este mes (ver `abonosDeTarjeta`) tampoco se paga.
+  const abonosMes = abonosDeTarjeta(t.id).filter((a) => a.mes === mes);
+  const abonado = redondear(abonosMes.reduce((s, a) => s + a.monto, 0));
+  const aPagar = redondear(pagoTotal - aplazado - abonado);
   // El consumo del mes no se paga ese mes: vence con el corte de la tarjeta.
   const vence = fechaPagoMes(mes, t.id);
   const comp = comprobacionDelMes(t.id, mes, estado.usuario);
@@ -20243,6 +20393,11 @@ function render(raiz) {
         <div class="panel-aplazado">
           <span>Por diferir, no se paga ahora</span>
           <strong>−${money(aplazado)}</strong>
+        </div>` : ''}
+      ${abonado > 0 ? `
+        <div class="panel-aplazado panel-abonado">
+          <span>Ya abonado (${abonosMes.map((a) => `${esc(textoFecha(String(a.mov.fecha).slice(0, 10)).replace(/ de \d{4}$/, ''))}${a.mov.cuenta_origen ? `, desde ${esc(cuentaDe(a.mov.cuenta_origen))}` : ''}`).join('; ')}): el banco lo descuenta</span>
+          <strong>−${money(abonado)}</strong>
         </div>` : ''}
       ${pagoMes ? `
         <div class="panel-pagado">
@@ -21224,6 +21379,7 @@ function pintarContraBanco(raiz, t, mes) {
         ${cupo.extra.map((x) => linea(esc(x.texto), x.monto, '+ ')).join('')}
         ${linea(`Pago de ${esc(delMes)}`, cupo.pagado, '− ')}
         ${est.previoSinPagar ? linea(`Pago de ${esc(nombreMes(est.previoSinPagar.mes).replace(/\s*\d{4}$/, '').toLowerCase())}`, cupo.pagadoPrevio, '− ') : ''}
+        ${linea('Abono a la tarjeta (se descuenta del próximo pago)', cupo.abonado || 0, '− ')}
         <li class="total"><span>= Debería tener la app</span><b>${money(cupo.esperado)}</b></li>
         <li><span>La app tiene</span><b class="${Math.abs(cupo.dif) < 0.005 ? 'ok' : 'mal'}">${money(cupo.et.utilizado)}</b></li>
       </ul>
