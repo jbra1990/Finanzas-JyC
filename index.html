@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-OOHH901xsYNMFYqz4Fquw4KrutffMxZ7prVtZT5fo7U='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-JWXbPXlMHiSIOV1yQ3S9C777X5zaXLDH+Ig4VOspWUw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = 'e4c57d5ab8';
+window.__VERSION_APP__ = '23a8639560';
 
 M["cerradura"] = (function () {
 /**
@@ -26495,9 +26495,9 @@ const VISTAS = [
   { id: 'resumen', titulo: 'Inicio', rotulo: 'Resumen', modulo: resumen, icono: ICONOS.resumen },
   { id: 'mensual', titulo: 'Mes', rotulo: 'Mensual', modulo: mensual, icono: ICONOS.mensual },
   { id: 'anual', titulo: 'Año', modulo: anual, icono: ICONOS.anual },
+  { id: 'cuentas', titulo: 'Cuentas', modulo: cuentas, icono: ICONOS.cuentas },
   { id: 'tarjetas', titulo: 'Tarjetas', modulo: vistaTarjetas, icono: ICONOS.tarjetas },
   { id: 'inversiones', titulo: 'Invertir', rotulo: 'Inversiones', modulo: inversiones, icono: ICONOS.inversiones },
-  { id: 'cuentas', titulo: 'Cuentas', modulo: cuentas, icono: ICONOS.cuentas },
   { id: 'plan', titulo: 'Plan', rotulo: 'Presupuesto', modulo: plan, icono: ICONOS.plan },
   { id: 'analisis', titulo: 'Análisis', modulo: analisis, icono: ICONOS.analisis },
   { id: 'vehiculo', titulo: 'Carro', rotulo: 'Vehículo', modulo: vehiculo, icono: ICONOS.vehiculo },
