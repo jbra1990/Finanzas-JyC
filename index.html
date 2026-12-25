@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8UayAwqEhrSn50YKqG2KZqCRXK4NShstpHICSnivIN0='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/x0IYTRzVjIOVuVL7+WqO6FaAEv33NZ0cy6mI4ZCXmU='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = 'acd4ac47aa';
+window.__VERSION_APP__ = 'e023a4d054';
 
 M["cerradura"] = (function () {
 /**
@@ -5870,15 +5870,6 @@ function estadoTarjeta(tarjetaId, mesRef = mesActual()) {
     partes.futuro += saldo;
     return { gasto, saldo, enCuotas, interes: redondear(enCuotas - saldo), cuotas: cuotas.length };
   });
-  // Lo abonado para un mes que aún no se paga ya no se debe (ver `abonosDeTarjeta`).
-  const abonos = abonosDeTarjeta(tarjetaId).filter((a) => a.mes >= previo && !(a.mes === previo && previoPagado) && !pagoDeTarjeta(tarjetaId, a.mes));
-  abonos.forEach((a) => {
-    utilizado -= a.monto;
-    // De quien más debe, para que lo de cada uno siga sumando el total.
-    const quien = Object.entries(porUsuario).sort((x, y) => y[1] - x[1])[0]?.[0] || 'J';
-    porUsuario[quien] = (porUsuario[quien] || 0) - a.monto;
-    partes[a.mes === previo ? 'previo' : (a.mes === mesRef ? 'actual' : 'futuro')] -= a.monto;
-  });
   utilizado = redondear(utilizado);
   return {
     tarjeta,
@@ -5893,7 +5884,6 @@ function estadoTarjeta(tarjetaId, mesRef = mesActual()) {
     partes: Object.fromEntries(Object.entries(partes).map(([k, v]) => [k, redondear(v)])),
     cuentan,
     capitalPendiente,
-    abonos,
     porCobrar: porCobrar.sort((a, b) => a.dia - b.dia),
   };
 }
@@ -5903,8 +5893,8 @@ function estadoTarjeta(tarjetaId, mesRef = mesActual()) {
  * mes y que el banco descuenta del pago del mes que viene (los $1,25 que
  * Banco Pichincha debitó el 18 de diciembre, junto al pago de noviembre). Es
  * un «Pago de tarjeta» con `ref_id` «TARJETA:MES:abono», el mes del que se
- * descuenta. Mientras ese mes no se paga, baja el cupo utilizado y lo que hay
- * que pagar.
+ * descuenta. Baja lo que hay que pagar de ese mes, pero no el cupo utilizado:
+ * el banco no lo resta del cupo hasta que sale en el estado de cuenta.
  */
 function abonosDeTarjeta(tarjetaId) {
   const pre = `${tarjetaId}:`;
@@ -16114,12 +16104,12 @@ const AJUSTES = [
         titulo,
         texto: `<ul class="ajustes-pasos">
           ${p.pago ? li(`Pago de noviembre: <strong>$1.060,27</strong> desde ${esc(p.pago.nombre)}, el 18 de diciembre`) : ''}
-          ${p.abono ? li(`Abono de <strong>$1,25</strong> desde ${esc(p.abono.nombre)} (18 dic): sale de esa cuenta, baja el cupo utilizado y se descuenta del pago de diciembre`) : ''}
+          ${p.abono ? li(`Abono de <strong>$1,25</strong> desde ${esc(p.abono.nombre)} (18 dic): sale de esa cuenta y se descuenta del pago de diciembre`) : ''}
           ${p.limpiar.map((x) => li(`«${esc(x.gasto.detalle)}» (${money(x.gasto.monto_total)}) → «${esc(x.detalle)}», en ${esc(x.categoria || 'sin categoría')}`)).join('')}
           ${p.apuntar.length ? li(`Se apunta lo que falta: ${p.apuntar.map((x) => `${esc(x.detalle)} <strong>${money(x.monto)}</strong> <small>(${dia(x.fecha)}, ${esc(x.categoria || 'sin categoría')})</small>`).join('; ')}`) : ''}
           ${p.mover.map((x) => li(`${esc(x.gasto.detalle)} (${money(x.gasto.monto_total)}) pasa a la Pichincha, diciembre, con la fecha del banco: ${dia(x.fecha)}`)).join('')}
           ${p.importes.length ? li(`Con el importe del banco: ${p.importes.map((x) => `${esc(x.gasto.detalle)} ${money(x.gasto.monto_total)} → ${money(x.monto)}`).join('; ')}`) : ''}
-          </ul><p class="pista">Con eso la app queda como el banco: $1.495,08 de utilizado, contando Bikeshop y Difare del 18, que el banco aún tiene en proceso.</p>`,
+          </ul><p class="pista">El cupo cuenta Bikeshop y Difare del 18, que el banco aún tiene en proceso.</p>`,
       };
     },
     aplicar() {
@@ -16446,13 +16436,11 @@ function cupoContraBanco(est, et = estadoTarjeta(est.tarjeta)) {
   // El estado anterior, sin pagar el día del banco (`previoSinPagar`): si se paga después, sale del cupo.
   const ant = est.previoSinPagar;
   const pagadoPrevio = ant && pagoDeTarjeta(est.tarjeta, ant.mes) ? ant.total : 0;
-  // Los abonos a la tarjeta desde ese día (ver `abonosDeTarjeta`): la app ya los descuenta y el banco aún no.
-  const abonado = suma((et.abonos || []).filter((a) => String(a.mov.fecha).slice(0, 10) >= est.hasta), (a) => a.monto);
   const sNuevas = suma(nuevas, (g) => Number(g.monto_total) || 0);
   const sFijos = suma(fijos, (c) => Number(c.monto) || 0);
   const sExtra = suma(extra, (x) => x.monto);
-  const esperado = redondear(est.utilizado + sNuevas + sFijos + sExtra - pagado - pagadoPrevio - abonado);
-  return { et, nuevas, sNuevas, fijos, sFijos, extra, pagado, pagadoPrevio, abonado, esperado, dif: redondear(et.utilizado - esperado) };
+  const esperado = redondear(est.utilizado + sNuevas + sFijos + sExtra - pagado - pagadoPrevio);
+  return { et, nuevas, sNuevas, fijos, sFijos, extra, pagado, pagadoPrevio, esperado, dif: redondear(et.utilizado - esperado) };
 }
 
 /** El seguro SDP con un cobro numerado por encima de su número de cobros. */
@@ -21467,7 +21455,6 @@ function pintarContraBanco(raiz, t, mes) {
         ${cupo.extra.map((x) => linea(esc(x.texto), x.monto, '+ ')).join('')}
         ${linea(`Pago de ${esc(delMes)}`, cupo.pagado, '− ')}
         ${est.previoSinPagar ? linea(`Pago de ${esc(nombreMes(est.previoSinPagar.mes).replace(/\s*\d{4}$/, '').toLowerCase())}`, cupo.pagadoPrevio, '− ') : ''}
-        ${linea('Abono a la tarjeta (se descuenta del próximo pago)', cupo.abonado || 0, '− ')}
         <li class="total"><span>= Debería tener la app</span><b>${money(cupo.esperado)}</b></li>
         <li><span>La app tiene</span><b class="${Math.abs(cupo.dif) < 0.005 ? 'ok' : 'mal'}">${money(cupo.et.utilizado)}</b></li>
       </ul>
