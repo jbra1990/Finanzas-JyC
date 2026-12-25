@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Rh3gpNV5lsXmWLreB+VXoyTMc1s3BSWQ/kFNmeveOJE='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8UayAwqEhrSn50YKqG2KZqCRXK4NShstpHICSnivIN0='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = '0cc0041ce7';
+window.__VERSION_APP__ = 'acd4ac47aa';
 
 M["cerradura"] = (function () {
 /**
@@ -11663,7 +11663,7 @@ M["plan"] = (function () {
  */
 
 const {db} = M["store"];
-const {claveMes, mesActual, redondear, isoLocal, sumarDias, diasEntre, sumarMeses, rangoMeses, nombreMes, hoyLocal, money, esIngresoReal, esFinanciacion, comprometidoEnMes} = M["calc"];
+const {claveMes, mesActual, difMeses, redondear, isoLocal, sumarDias, diasEntre, sumarMeses, rangoMeses, nombreMes, hoyLocal, money, esIngresoReal, esFinanciacion, comprometidoEnMes} = M["calc"];
 /** Con menos de tres apariciones no hay periodicidad, hay casualidad. */
 const MIN_OCURRENCIAS = 3;
 
@@ -11821,6 +11821,23 @@ const claveExcluida = (clave) => `plan_no_${clave}`;
 /** Un gasto está fuera si se apagó, o si lo estaba con el sistema anterior. */
 const estaExcluida = (clave) => ajustes()[clave]?.activo === false
   || db.config[claveExcluida(clave)] === 'Si';
+
+/*
+ * ¿Se repite de verdad? Recurrente es lo que se compra o se paga cada mes o
+ * cada dos meses. Varias compras juntas en uno o dos meses —los viajes de
+ * noviembre y diciembre— son gastos de una vez, no algo que vaya a volver.
+ *
+ * En los últimos 12 meses: compras en al menos 3 meses distintos y, entre el
+ * primero y el último, en al menos uno de cada dos.
+ */
+function regularidad(fechas) {
+  const hasta = mesActual();
+  const desde = sumarMeses(hasta, -11);
+  const meses = [...new Set(fechas.map(claveMes))].filter((m) => m >= desde && m <= hasta).sort();
+  if (meses.length < 3) return null;
+  const frecuencia = meses.length / (difMeses(meses[0], meses[meses.length - 1]) + 1);
+  return frecuencia >= 0.5 ? { meses, frecuencia } : null;
+}
 
 /**
  * Gastos que se repiten, con su periodicidad y su importe típico.
@@ -11982,7 +11999,7 @@ function recurrencias(quien = null) {
    * Los establecimientos no se pierden: se guardan para poder enseñar de qué se
    * compone cada línea.
    */
-  const anota = (detalle, fecha, monto, categoria, origen, proposito = '') => {
+  const anota = (detalle, fecha, monto, categoria, origen, proposito = '', servicio = false) => {
     const cat = String(categoria ?? '').trim() || 'Sin categoría';
     const clave = claveGasto(cat);
     // Una fecha con mala pinta se descarta aquí y no más adelante: todo lo que
@@ -11996,6 +12013,8 @@ function recurrencias(quien = null) {
       });
     }
     const g = grupos.get(clave);
+    // Un cargo apuntado como recurrente (una suscripción) ya se sabe que se repite.
+    if (servicio) g.servicio = true;
     g.fechas.push(iso);
     g.montos.push(monto);
     g.items.push({ iso, monto, concepto: conceptoDeGasto(detalle, proposito, cat) });
@@ -12026,7 +12045,7 @@ function recurrencias(quien = null) {
       anota(g.detalle, g.fecha, Number(g.monto_total) || 0, g.categoria, g.tarjeta, g.proposito);
     } else if (g.tipo === 'Recurrente') {
       (cuotasDe.get(g.id) || []).forEach((c) => {
-        anota(g.detalle, `${c.mes}-01`, Number(c.monto) || 0, g.categoria, g.tarjeta, g.proposito);
+        anota(g.detalle, `${c.mes}-01`, Number(c.monto) || 0, g.categoria, g.tarjeta, g.proposito, true);
       });
     }
   });
@@ -12078,7 +12097,19 @@ function recurrencias(quien = null) {
       const aj = mios[g.clave] || {};
       const monto = aj.monto !== undefined ? redondear(aj.monto) : montoAuto;
       const cad = Math.round(aj.cadencia || cadencia);
-      const porMes = cad > 0 ? porMesDe(monto, cad) : 0;
+      let porMes = cad > 0 ? porMesDe(monto, cad) : 0;
+      const regular = regularidad(fechas);
+      const corregido = aj.monto !== undefined || aj.cadencia !== undefined;
+      /*
+       * Con varias compras al mes, «importe × veces» se dispara si vienen en
+       * ráfaga (tres recargas en una semana no son doce al mes). El tope es lo
+       * que de verdad se gasta en un mes con compras.
+       */
+      if (regular && !corregido && cad <= UMBRAL_MENSUAL) {
+        const totales = regular.meses.map((m) => g.items
+          .filter((x) => claveMes(x.iso) === m).reduce((t, x) => t + x.monto, 0));
+        porMes = Math.min(porMes, redondear(mediana(totales) * regular.frecuencia));
+      }
 
       return {
         clave: g.clave,
@@ -12106,9 +12137,10 @@ function recurrencias(quien = null) {
         variacion,
         tipo: aj.tipo || tipoAuto,
         tipoAuto,
-        // Con los intervalos muy desiguales no se proyecta: se lista para que
-        // se vea, pero no entra en el presupuesto por su cuenta.
-        fiable: dispersion <= 0.6,
+        // Con los intervalos muy desiguales, o sin repetirse mes a mes (ver
+        // `regularidad`), no se proyecta: se lista para que se vea, pero no
+        // entra en el presupuesto por su cuenta.
+        fiable: dispersion <= 0.6 && Boolean(g.servicio || corregido || regular),
         mensual: cad <= UMBRAL_MENSUAL,
         monto,
         montoAuto,
@@ -12536,7 +12568,7 @@ function ritmoDeCompra(quien = null) {
         vencida: diasDesde > cadencia,
         dispersion,
         // Con los intervalos muy desiguales no es un ritmo, es casualidad.
-        fiable: dispersion <= 0.6,
+        fiable: dispersion <= 0.6 && Boolean(regularidad(fechas)),
         // Un ritmo que no se cumple desde hace mucho ya no es un ritmo.
         vigente: diasDesde <= Math.max(cadencia * 2.5, 45),
       };
