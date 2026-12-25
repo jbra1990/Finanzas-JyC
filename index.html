@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-JWXbPXlMHiSIOV1yQ3S9C777X5zaXLDH+Ig4VOspWUw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Rh3gpNV5lsXmWLreB+VXoyTMc1s3BSWQ/kFNmeveOJE='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = '23a8639560';
+window.__VERSION_APP__ = '0cc0041ce7';
 
 M["cerradura"] = (function () {
 /**
@@ -11663,7 +11663,7 @@ M["plan"] = (function () {
  */
 
 const {db} = M["store"];
-const {claveMes, mesActual, redondear, sumarDias, diasEntre, sumarMeses, rangoMeses, nombreMes, hoyLocal, money, esIngresoReal, esFinanciacion, comprometidoEnMes} = M["calc"];
+const {claveMes, mesActual, redondear, isoLocal, sumarDias, diasEntre, sumarMeses, rangoMeses, nombreMes, hoyLocal, money, esIngresoReal, esFinanciacion, comprometidoEnMes} = M["calc"];
 /** Con menos de tres apariciones no hay periodicidad, hay casualidad. */
 const MIN_OCURRENCIAS = 3;
 
@@ -12336,9 +12336,65 @@ function recurrencias(quien = null) {
         manual: true,
       };
     }))
-    // Lo escrito a mano que ya está comprado con tarjeta no se cuenta dos veces.
-    .map((r) => (r.manual ? { ...r, cubierto: compraQueLoCubre(r) } : r))
+    // Lo escrito a mano que ya está comprado no se cuenta dos veces: una compra cubre una sola línea.
+    .map(((usadas) => (r) => {
+      if (!r.manual) return r;
+      const cubierto = esSimulacion(r) ? compraDeLaSimulacion(r, usadas) : compraQueLoCubre(r);
+      if (cubierto) usadas.add(`${cubierto.coleccion || 'gastosTarjeta'}:${cubierto.id}`);
+      return { ...r, cubierto };
+    })(new Set()))
     .sort((a, b) => b.porMes - a.porMes);
+}
+
+/*
+ * La compra de verdad de una SIMULACIÓN.
+ *
+ * Se simula algo («Llantas, 6 cuotas de $80») y luego se compra apuntándolo
+ * como siempre —con tarjeta, corriente o a plazos, o en efectivo—, no con
+ * «Ejecutar». Con la regla de los pagos fijos (`compraQueLoCubre`) solo se
+ * reconocía con tarjeta, en el mismo mes, con las mismas cuotas y casi el
+ * mismo importe; si no, la simulación seguía sumando encima de la compra, que
+ * ya está en lo real. Aquí vale cualquier forma de pago y cualquier mes,
+ * siempre que la compra sea de después de escribir la simulación (o de pocos
+ * días antes), de la misma persona, parecida en nombre (hasta un 40 % de
+ * diferencia en el importe: el real no es el estimado) o en categoría (hasta
+ * un 15 %). La más parecida en importe; una compra cubre una sola simulación,
+ * y la que se marcó «No es esa» (`noEs`) no vale.
+ */
+const creadaEl = (r) => {
+  const t = parseInt(String(r.id || '').split('-').pop(), 36);
+  // Los identificadores llevan la hora de creación (base 36); si no, la fecha `desde`.
+  if (t > 1.5e12 && t < 4e12) return isoLocal(new Date(t));
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(r.desde || '').slice(0, 10)) ? String(r.desde).slice(0, 10) : '';
+};
+function compraDeLaSimulacion(r, usadas = new Set()) {
+  const total = Number(r.total) || (Number(r.monto) || 0) * (Number(r.cuotas) || 1);
+  if (!(total > 0)) return null;
+  const desde = creadaEl(r);
+  const desdeMargen = desde ? sumarDias(desde, -3) : '';
+  const suyas = palabras(r.detalle);
+  const noEs = new Set(r.noEs || []);
+  const candidatas = [
+    ...db.gastosTarjeta.filter((g) => g.tipo !== 'Recurrente').map((g) => ({ ...g, coleccion: 'gastosTarjeta', importe: Number(g.monto_total) || 0 })),
+    ...db.gastosEfectivo.map((g) => ({ ...g, coleccion: 'gastosEfectivo', importe: Number(g.monto) || 0, monto_total: Number(g.monto) || 0, cuotas: 1 })),
+  ].filter((g) => {
+    const clave = `${g.coleccion}:${g.id}`;
+    if (usadas.has(clave) || noEs.has(clave) || esPagoDePresupuesto(g)) return false;
+    if (r.usuario && r.usuario !== 'Ambos' && g.usuario !== r.usuario) return false;
+    if (desdeMargen && String(g.fecha || '').slice(0, 10) < desdeMargen) return false;
+    // Sin saber cuándo se escribió, solo vale una compra del mes previsto o de uno al lado: si no, valdría cualquiera del historial.
+    if (!desdeMargen) {
+      const previsto = r.clase === 'plazos' ? r.desdeMes : r.mes;
+      const m = String(g.fecha || '').slice(0, 7);
+      if (!previsto || m < sumarMeses(previsto, -1) || m > sumarMeses(previsto, 1)) return false;
+    }
+    if (!(g.importe > 0)) return false;
+    const nombre = [...palabras(`${g.detalle} ${g.proposito || ''}`)].some((w) => suyas.has(w));
+    const categoria = r.categoria && g.categoria === r.categoria;
+    const dif = Math.abs(g.importe - total) / total;
+    return (nombre && dif <= 0.4) || (categoria && dif <= 0.15);
+  });
+  return candidatas.sort((a, b) => Math.abs(a.importe - total) - Math.abs(b.importe - total))[0] || null;
 }
 
 /*
@@ -13471,7 +13527,7 @@ function sugerenciasComunes(quien = 'J') {
     .slice(0, 8);
 }
 
-return { AVISO_LIMITE, ES_SUELDO, MEDIOS, ajustes, aplicarPresupuesto, borrarManual, claveExcluida, claveGasto, compraQueLoCubre, comunesDeLista, conceptoDeGasto, cuentaDelSueldo, esSimulacion, estaExcluida, fijosManuales, guardarAjuste, guardarAjusteSueldo, guardarLimites, guardarListaComunes, guardarManual, limitesConsumo, limitesGuardados, listaComunes, marcarPago, medioDe, mesesProyectados, otrosIngresos, porcentajeAhorro, presupuestoSugerido, proyeccion, recurrencias, ritmoDeCompra, sueldoDelMes, sueldoEsperado, sugerenciasComunes };
+return { AVISO_LIMITE, ES_SUELDO, MEDIOS, ajustes, aplicarPresupuesto, borrarManual, claveExcluida, claveGasto, compraDeLaSimulacion, compraQueLoCubre, comunesDeLista, conceptoDeGasto, cuentaDelSueldo, esSimulacion, estaExcluida, fijosManuales, guardarAjuste, guardarAjusteSueldo, guardarLimites, guardarListaComunes, guardarManual, limitesConsumo, limitesGuardados, listaComunes, marcarPago, medioDe, mesesProyectados, otrosIngresos, porcentajeAhorro, presupuestoSugerido, proyeccion, recurrencias, ritmoDeCompra, sueldoDelMes, sueldoEsperado, sugerenciasComunes };
 })();
 
 M["pdf"] = (function () {
@@ -22612,6 +22668,19 @@ function render(raiz, { irA } = {}) {
     });
   });
 
+  // «No es esa compra»: la simulación vuelve a sumar y esa compra ya no se le asocia.
+  $$('[data-no-es]', raiz).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const r = todas.find((x) => x.clave === btn.dataset.noEs);
+      const f = r && fijosManuales().find((x) => x.id === r.id);
+      if (!f || !r.cubierto) return;
+      guardarManual({ ...f, noEs: [...new Set([...(f.noEs || []), `${r.cubierto.coleccion || 'gastosTarjeta'}:${r.cubierto.id}`])] });
+      guardar();
+      brindis(`«${r.detalle}» vuelve a la simulación`);
+      render(raiz, { irA });
+    });
+  });
+
   $$('[data-quitar-cubierto]', raiz).forEach((btn) => {
     btn.addEventListener('click', () => {
       const r = todas.find((x) => x.clave === btn.dataset.quitarCubierto);
@@ -23034,12 +23103,25 @@ function tarjetaRealSim({ plan, quien, simulados }) {
   return `<header><h2><span class="pz-num sim">2</span>Simulación</h2><button type="button" class="btn pequeno" data-tabla="sim">▦ Tabla</button></header>
     <p class="pz-sub">Lo real (1) más lo que escribes para probar: un repuesto que piensas diferir, un viaje.
       <b>Sin los gastos comunes de la app. Lo simulado no cuenta como real hasta que lo ejecutes.</b></p>
-    ${listaPlegable('simulados', 'Lo que simulas', simulados.length
-    ? `${simulados.length} · ${money(redondear(simulados.filter((r) => r.vigente && !r.cubierto)
-      .reduce((t, r) => t + (r.clase === 'plazos' ? (r.restante ?? r.total) : r.clase === 'unico' ? r.monto : r.porMes), 0)))}`
-    : 'nada', simulados.length ? listaRecurrencias(simulados, false) : `
+    ${(() => {
+    /*
+     * Lo que ya se compró de verdad (con tarjeta o en efectivo, ver
+     * `compraDeLaSimulacion`) sale de lo simulado: la compra ya está en lo
+     * real. Se enseña aparte, con la compra, por si la app se equivocó.
+     */
+    const vivos = simulados.filter((r) => !r.cubierto);
+    const comprados = simulados.filter((r) => r.cubierto);
+    return `${listaPlegable('simulados', 'Lo que simulas', vivos.length
+      ? `${vivos.length} · ${money(redondear(vivos.filter((r) => r.vigente)
+        .reduce((t, r) => t + (r.clase === 'plazos' ? (r.restante ?? r.total) : r.clase === 'unico' ? r.monto : r.porMes), 0)))}`
+      : 'nada', vivos.length ? listaRecurrencias(vivos, false) : `
       <p class="vacio">Nada simulado. Prueba con algo que piensas comprar y mira cómo
         quedarían los meses.</p>`)}
+    ${comprados.length ? listaPlegable('sim-comprados', 'Ya comprado: pasó a lo real', `${comprados.length} · ${money(redondear(comprados
+      .reduce((t, r) => t + (Number(r.cubierto.monto_total) || 0), 0)))}`, `
+      <p class="pista" style="margin-top:0">Lo simulaste y luego lo apuntaste de verdad: cuenta la compra, con su valor real, y la simulación
+        ya no suma. Si no es esa compra, toca «No es esa compra».</p>${listaRecurrencias(comprados, false)}`) : ''}`;
+  })()}
     <div class="barra-accion"><span class="pista crece">Algo que piensas gastar.</span>
       <button class="btn primario pequeno" id="btn-simular">+ Simular un gasto</button></div>
     <div class="pz-ley"><span><i class="pz-ley-marca"></i>Límite para gastar</span></div>
@@ -23631,13 +23713,13 @@ function listaRecurrencias(filas, fuera) {
           ${r.clase === 'unico' && !r.vigente
     ? `<span class="chip">${r.hecho ? 'ya pagado' : 'su mes ya pasó'}</span>` : ''}
           ${r.ajustado && !r.manual ? '<span class="chip">corregido</span>' : ''}
-          ${r.cubierto ? '<span class="chip">ya está en Tarjetas</span>' : ''}
+          ${r.cubierto ? `<span class="chip">${r.cubierto.coleccion === 'gastosEfectivo' ? 'ya está en Cuentas' : 'ya está en Tarjetas'}</span>` : ''}
           ${r.duplica ? `<span class="chip alerta">repite «${esc(r.duplica.detalle)}»</span>` : ''}</div>
         ${r.duplica ? `<div class="meta">La app ya cuenta este gasto en Comunes como «${esc(r.duplica.detalle)}»
           (${money(r.duplica.porMes)} al mes)${fuera === true
     ? ': devolverlo lo contaría dos veces. Se puede borrar.'
     : ': así se suma dos veces. Bórralo, o deja fuera «' + esc(r.duplica.detalle) + '» en Comunes.'}</div>` : ''}
-        ${r.cubierto ? `<div class="meta">Ya se compró con tarjeta: «${esc(r.cubierto.detalle)}»${
+        ${r.cubierto ? `<div class="meta">Ya se compró ${r.cubierto.coleccion === 'gastosEfectivo' ? 'en efectivo o débito' : 'con tarjeta'}: «${esc(r.cubierto.detalle)}»${
   r.cubierto.proposito ? ` (${esc(r.cubierto.proposito)})` : ''}, ${esc(textoFecha(String(r.cubierto.fecha).slice(0, 10)))},
           ${Number(r.cubierto.cuotas) > 1 ? `${Number(r.cubierto.cuotas)} cuotas de ${money(redondear(Number(r.cubierto.monto_total) / Number(r.cubierto.cuotas)))}` : money(r.cubierto.monto_total)}.
           Esa compra es la que cuenta; esta línea ya no suma en ningún sitio.</div>` : ''}
@@ -23670,7 +23752,8 @@ function listaRecurrencias(filas, fuera) {
       ${r.clase === 'plazos' ? contadorPlazos(r) : ''}
       ${fuera === null && !r.manual ? '' : `
         <div class="acciones">
-          ${fuera !== false ? '' : r.cubierto ? `<button class="btn pequeno primario" data-quitar-cubierto="${esc(r.clave)}">Quitar de aquí</button>`
+          ${fuera !== false ? '' : r.cubierto ? `<button class="btn pequeno primario" data-quitar-cubierto="${esc(r.clave)}">Quitar de aquí</button>${
+  esSimulacion(r) ? `<button class="btn pequeno" data-no-es="${esc(r.clave)}">No es esa compra</button>` : ''}`
     : r.manual && seEjecuta(r) ? `<button class="btn pequeno primario" data-pagar="${esc(r.clave)}">Ejecutar</button>`
       : r.manual ? `<button class="btn pequeno${
   hecho(r) ? '' : ' primario'}" data-pagar="${esc(r.clave)}">
