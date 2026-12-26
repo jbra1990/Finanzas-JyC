@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-EPR300/MJT7a/LZTvcsdJoCM2VGfc/U4OggRASdShDw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ljQt+fKmgAJ90mfLeJz4OuqiiQ3VEFsHJv3jhtWLNb4='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = 'e450e8b46b';
+window.__VERSION_APP__ = '248b7bac42';
 
 M["cerradura"] = (function () {
 /**
@@ -11864,27 +11864,11 @@ function loQueSeRepite(items) {
  * entera.
  */
 /*
- * Con `recurrentes_confirmar`, un común deducido solo suma si se confirmó
- * («Sí, es recurrente»); lo que la app detecta queda como propuesta.
+ * Con `recurrentes_confirmar`, lo recurrente es la lista de gastos comunes
+ * (`comunesDeLista`), con los valores que se pusieron; lo que la app deduce
+ * del historial no suma: solo se propone para añadirlo a la lista.
  */
 const confirmaRecurrentes = () => db.config.recurrentes_confirmar === 'Si';
-
-/*
- * Lo que se gasta en un mes en algo confirmado como recurrente: la mediana de
- * los meses con gasto de los últimos seis (el mes en curso, a medias, solo si
- * no hay otros). Si suele saltarse un mes, va cada dos.
- */
-function alMesConfirmado(items) {
-  const hoy = mesActual();
-  const totales = new Map();
-  items.forEach((x) => { const m = claveMes(x.iso); if (m <= hoy) totales.set(m, (totales.get(m) || 0) + x.monto); });
-  let meses = [...totales.keys()].filter((m) => m >= sumarMeses(hoy, -5)).sort();
-  if (!meses.length) meses = [...totales.keys()].sort().slice(-6);
-  if (meses.length > 3) meses = meses.filter((m) => m !== hoy);
-  if (!meses.length) return { monto: redondear(mediana(items.map((x) => x.monto))), paso: 1 };
-  const saltos = meses.slice(1).map((m, i) => difMeses(meses[i], m));
-  return { monto: redondear(mediana(meses.map((m) => totales.get(m)))), paso: saltos.length && mediana(saltos) >= 1.5 ? 2 : 1 };
-}
 
 /*
  * Algo que se compra cada varios meses y se difiere («$65 cada 4 meses, a 3»):
@@ -12105,18 +12089,18 @@ function recurrencias(quien = null) {
   const hoy = hoyLocal();
 
   const conConfirmacion = confirmaRecurrentes();
+  const enLista = conConfirmacion ? listaComunes('Ambos') : [];
+  const yaEnLista = (categoria) => enLista.some((x) => (x.palabras || [x.nombre]).some((p) => nombra(sinTildes(categoria), p)));
 
   return [...grupos.values()]
-    // Lo confirmado cuenta aunque haya pocas compras.
-    .filter((g) => g.fechas.length >= MIN_OCURRENCIAS || (conConfirmacion && mios[g.clave]?.confirmado === true))
+    .filter((g) => g.fechas.length >= MIN_OCURRENCIAS)
     .map((grupo) => {
       // Lo corregido a mano se respeta entero; lo demás, solo lo que de verdad vuelve.
       const mio = mios[grupo.clave] || {};
       let g = grupo;
       let repite = true;
       const dicho = mio.confirmado;
-      const si = conConfirmacion && dicho === true;
-      if (!si && mio.monto === undefined && mio.cadencia === undefined && !esHabitual(grupo.fechas)) {
+      if (mio.monto === undefined && mio.cadencia === undefined && !esHabitual(grupo.fechas)) {
         const items = loQueSeRepite(grupo.items);
         repite = items.length >= MIN_OCURRENCIAS;
         if (repite && items.length < grupo.items.length) {
@@ -12124,12 +12108,12 @@ function recurrencias(quien = null) {
         }
       }
       const fechas = [...new Set(g.fechas)].sort();
-      if (!si && fechas.length < MIN_OCURRENCIAS) return null;
+      if (fechas.length < MIN_OCURRENCIAS) return null;
 
       const huecos = fechas.slice(1).map((f, i) => diasEntre(fechas[i], f)).filter((d) => d > 0);
-      if (!si && !huecos.length) return null;
+      if (!huecos.length) return null;
 
-      const cadencia = huecos.length ? mediana(huecos) : 30;
+      const cadencia = mediana(huecos);
       // Cuánto se desvían los intervalos de su propia mediana. Alto = el sitio
       // se visita cuando toca, no cada tanto: no se puede predecir.
       const dispersion = cadencia > 0
@@ -12159,9 +12143,8 @@ function recurrencias(quien = null) {
 
       // Lo corregido a mano manda sobre lo deducido.
       const aj = mios[g.clave] || {};
-      const propio = si ? alMesConfirmado(g.items) : null;
-      const monto = aj.monto !== undefined ? redondear(aj.monto) : (propio ? propio.monto : montoAuto);
-      const cad = Math.round(aj.cadencia || (propio ? propio.paso * 30 : cadencia));
+      const monto = aj.monto !== undefined ? redondear(aj.monto) : montoAuto;
+      const cad = Math.round(aj.cadencia || cadencia);
       let porMes = cad > 0 ? porMesDe(monto, cad) : 0;
       const regular = regularidad(fechas);
       const corregido = aj.monto !== undefined || aj.cadencia !== undefined;
@@ -12170,14 +12153,14 @@ function recurrencias(quien = null) {
        * ráfaga (tres recargas en una semana no son doce al mes). El tope es lo
        * que de verdad se gasta en un mes con compras.
        */
-      if (regular && !corregido && !si && cad <= UMBRAL_MENSUAL) {
+      if (regular && !corregido && cad <= UMBRAL_MENSUAL) {
         const totales = regular.meses.map((m) => g.items
           .filter((x) => claveMes(x.iso) === m).reduce((t, x) => t + x.monto, 0));
         porMes = Math.min(porMes, redondear(mediana(totales) * regular.frecuencia));
       }
 
       const detectado = dispersion <= 0.6 && repite && Boolean(g.servicio || corregido || regular);
-      const vigente = si || diasDesde <= margen || aj.monto !== undefined;
+      const vigente = diasDesde <= margen || aj.monto !== undefined;
 
       return {
         clave: g.clave,
@@ -12208,9 +12191,10 @@ function recurrencias(quien = null) {
         // Con los intervalos muy desiguales, o sin repetirse mes a mes (ver
         // `regularidad`), no se proyecta: se lista para que se vea, pero no
         // entra en el presupuesto por su cuenta.
-        fiable: conConfirmacion ? si || (corregido && dicho !== false) : detectado,
+        fiable: !conConfirmacion && detectado,
+        detectado,
         confirmado: dicho,
-        propuesta: conConfirmacion && dicho === undefined && !corregido && detectado && vigente,
+        propuesta: conConfirmacion && dicho === undefined && detectado && vigente && !yaEnLista(g.detalle),
         mensual: cad <= UMBRAL_MENSUAL,
         monto,
         montoAuto,
@@ -12832,6 +12816,7 @@ function proyeccion(meses, { excluidas = null, quien = null } = {}) {
   const usadas = [];
   for (const r of recs) {
     if (!r.fiable || !r.vigente || fuera.has(r.clave) || r.cubierto) continue;
+    if (!r.manual && confirmaRecurrentes()) continue;
     let aporta = false;
 
     const pagados = new Set(r.pagos || []);
@@ -12986,6 +12971,22 @@ function proyeccion(meses, { excluidas = null, quien = null } = {}) {
   let acumulado = 0;
   filas.forEach((x) => { acumulado = redondear(acumulado + x.real); x.acumulado = acumulado; });
 
+  if (confirmaRecurrentes()) {
+    comunesDeLista(meses, quien || 'Ambos').porMes.forEach((c, mes) => {
+      const casilla = porMes.get(mes);
+      if (!casilla || mes < ahora) return;
+      c.lineas.forEach((l) => {
+        casilla.previsto += l.monto;
+        casilla.comunes += l.monto;
+        Object.entries(l.reparto).forEach(([medio, parte]) => {
+          if (casilla.porOrigen.comunes[medio] !== undefined) casilla.porOrigen.comunes[medio] += l.monto * parte;
+          if (casilla.medios[medio] !== undefined) casilla.medios[medio] += l.monto * parte;
+        });
+        casilla.lineas.push({ clave: `lista-${l.detalle}`, detalle: l.detalle, monto: l.monto, cuando: l.cuando, reparto: l.reparto, origen: 'comunes', categoria: l.categoria, usuario: l.usuario, conceptos: null });
+      });
+    });
+  }
+
   return {
     filas,
     usadas,
@@ -13048,7 +13049,7 @@ function presupuestoSugerido() {
   };
 
   recurrencias()
-    .filter((r) => r.fiable && r.vigente && !estaExcluida(r.clave))
+    .filter((r) => (r.fiable || r.detectado) && r.vigente && !estaExcluida(r.clave))
     .forEach((r) => sumaFijo(r.categoria, r.porMes));
 
   /*
@@ -13551,7 +13552,20 @@ function comunesDeLista(meses, quien = 'J') {
   }
 
   const porMes = new Map(meses.map((m) => [m, { total: 0, porMedio: Object.fromEntries(MEDIOS.map((k) => [k, 0])), lineas: [] }]));
-  const analizados = items.map((x) => {
+  /*
+   * Lo que ya está cargado como suscripción en la tarjeta en un mes (Disney, el
+   * seguro) no se vuelve a prever ese mes: ya está en lo real.
+   */
+  const suscritas = new Map(db.gastosTarjeta.filter((g) => g.tipo !== 'Corriente').map((g) => [g.id, g]));
+  const cargado = (x, m) => redondear(db.cuotas.reduce((t, c) => {
+    const g = c.mes === m && suscritas.get(c.gasto_id);
+    // Una compra diferida solo cuenta para lo que tiene un valor puesto (un seguro), no para un promedio (los víveres).
+    if (!g || !esDe(g.usuario, x.usuario) || (g.tipo !== 'Recurrente' && x.promedio)) return t;
+    const texto = sinTildes(`${g.detalle || ''} ${g.proposito || ''}`);
+    return (x.palabras || [x.nombre]).some((p) => nombra(texto, p)) ? t + (Number(c.monto) || 0) : t;
+  }, 0));
+  const analizados = items.map((item) => {
+    const x = { ...item, promedio: item.monto == null || item.monto === '' };
     const anio = x.compras.filter((c) => c.fecha > haceUnAno);
     const fechas = [...new Set(anio.map((c) => c.fecha))].sort();
     const huecos = fechas.slice(1).map((f, i) => diasEntre(fechas[i], f)).filter((d) => d > 0);
@@ -13588,18 +13602,27 @@ function comunesDeLista(meses, quien = 'J') {
               : { estado: 'ok', texto: 'coincide' };
     }
 
+    // Lo que ya está en Presupuesto como pago fijo o simulación no se cuenta otra vez.
+    const escrito = fijosManuales().find((f) => esDe(f.usuario, x.usuario) && (x.palabras || [x.nombre]).some((p) => nombra(sinTildes(f.detalle), p)));
+    if (escrito) validacion = { estado: 'ok', texto: `ya está en Presupuesto («${escrito.detalle}»)` };
+
     // Lo que se prevé en cada mes, sin lo ya comprado.
     const prevision = new Map();
-    if (cada === 1) {
+    if (escrito) {
+      // Nada que prever aquí.
+    } else if (cada === 1) {
       meses.forEach((m) => {
         if (m < mesHoy) return;
+        // Con la suscripción ya cargada ese mes, no hay más que prever (aunque el precio haya cambiado).
+        if (cargado(x, m) > 0) return;
         prevision.set(m, m === mesHoy ? Math.max(0, redondear(monto - gastadoEn(m))) : monto);
       });
     } else {
-      let toca = ultima ? sumarMeses(claveMes(ultima), cada) : mesHoy;
+      // Sin ninguna compra apuntada, empieza el mes que viene: el actual ya casi está hecho.
+      let toca = ultima ? sumarMeses(claveMes(ultima), cada) : sumarMeses(mesHoy, 1);
       if (toca < mesHoy) toca = mesHoy;
       meses.forEach((m) => {
-        if (m === toca) { prevision.set(m, monto); toca = sumarMeses(toca, cada); }
+        if (m === toca) { if (!(cargado(x, m) > 0)) prevision.set(m, monto); toca = sumarMeses(toca, cada); }
       });
     }
     prevision.forEach((v, m) => {
@@ -15500,8 +15523,60 @@ const {fijosManuales, borrarManual, compraQueLoCubre, recurrencias, estaExcluida
 const {money, nombreMes, sumarMeses, claveEstadoCuenta, redondear, esIngresoReal, textoFecha, hoyLocal, estadoTarjeta, pagoDeTarjeta, diaDeCobro, saldoDeCapital, movimientosDeCuenta} = M["calc"];
 const {$, esc, modal, brindis} = M["ui"];
 const CLAVE = 'ajustes_hechos';
-const RECURRENTES_SI = ['Plan celular', 'Streaming', 'Seguro tarjeta', 'Combustible', 'Ofrenda', 'Viveres', 'Higiene y cuidado', 'Deporte y fitness', 'Gimnasio'];
-const RECURRENTES_NO = ['Viajes', 'Bebidas', 'Casa', 'Intereses bancarios'];
+/* Los recurrentes: `monto: null` es el promedio de lo comprado. */
+const LISTA_J = [
+  { id: 'gasolina', nombre: 'Gasolina', monto: null, cada: 1, palabras: ['gasolina', 'diesel', 'combustible'] },
+  { id: 'viveres', nombre: 'Víveres', monto: null, cada: 1, palabras: ['viveres'] },
+  { id: 'ofrenda', nombre: 'Ofrenda', monto: null, cada: 1, palabras: ['ofrenda'] },
+  { id: 'gel', nombre: 'Gel', monto: 11, cada: 1, palabras: ['gel'] },
+  { id: 'cera', nombre: 'Cera para barba', monto: 5.7, cada: 1, palabras: ['cera'] },
+  { id: 'corte', nombre: 'Corte de cabello', monto: 8, cada: 1, palabras: ['corte de cabello', 'peluqueria', 'barberia'] },
+  { id: 'higiene', nombre: 'Higiene personal', monto: 15, cada: 1,
+    palabras: ['alcohol', 'panos humedos', 'panitos', 'guantes', 'cinta', 'algodon', 'jabon', 'desodorante', 'enjuague', 'shampoo', 'pasta dental', 'cepillo'] },
+  { id: 'omega', nombre: 'Omega 3', monto: 30, cada: 2, palabras: ['omega'] },
+  { id: 'treonato', nombre: 'Treonato de magnesio', monto: 20, cada: 3, palabras: ['treonato'] },
+  { id: 'glicinato', nombre: 'Glicinato de magnesio', monto: 17, cada: 3, palabras: ['glicinato'] },
+  { id: 'zinc', nombre: 'Zinc', monto: 17, cada: 3, palabras: ['zinc'] },
+];
+const LISTA_C = [];
+/** Los cargos mensuales de tarjeta: si no se encuentran, van en la lista. */
+const SUSCRIPCIONES = [
+  { id: 'disney', nombre: 'Disney Plus', quien: 'J', monto: 13.21, es: /disney/i, palabras: ['disney'] },
+  { id: 'nube', nombre: 'Nube Apple', quien: 'J', monto: 3.44, es: /apple\.com bill/i, palabras: ['apple.com bill', 'nube'] },
+  { id: 'apple', nombre: 'Apple', quien: 'C', monto: 6.89, es: /^apple$/i, palabras: ['apple'] },
+  { id: 'seguro', nombre: 'Seguro tarjeta', quien: 'J', monto: 2.98, es: /deuda protegida/i, palabras: ['deuda protegida', 'sdp'] },
+];
+const HASTA_SUSCRIPCIONES = '2027-12';
+/** El cargo mensual de tarjeta que sigue vivo (llega a diciembre de 2026 o más). */
+function cargoDe(sub) {
+  return db.gastosTarjeta.find((g) => g.tipo === 'Recurrente' && g.usuario === sub.quien && sub.es.test(String(g.detalle || '').trim())
+    && cuotasDe(g.id).some((c) => c.mes >= '2026-12')) || null;
+}
+/** Los que hay que continuar en la tarjeta, con su último importe. */
+function suscripcionesPorSeguir() {
+  return SUSCRIPCIONES.map((sub) => {
+    const gasto = cargoDe(sub);
+    if (!gasto) return null;
+    const ultima = cuotasDe(gasto.id).sort((a, b) => a.mes.localeCompare(b.mes)).at(-1);
+    return ultima.mes < HASTA_SUSCRIPCIONES ? { sub, gasto, ultima, monto: Number(ultima.monto) || sub.monto } : null;
+  }).filter(Boolean);
+}
+function seguirSuscripcion({ gasto, ultima, monto }) {
+  let n = Math.max(...cuotasDe(gasto.id).map((c) => Number(c.n_cuota) || 0));
+  for (let mes = sumarMeses(ultima.mes, 1); mes <= HASTA_SUSCRIPCIONES; mes = sumarMeses(mes, 1)) {
+    n += 1;
+    upsert('cuotas', { gasto_id: gasto.id, n_cuota: n, mes, monto, tarjeta: gasto.tarjeta, usuario: gasto.usuario, categoria: gasto.categoria, pagado: '', conciliado: '' });
+  }
+  const cs = cuotasDe(gasto.id);
+  upsert('gastosTarjeta', { ...gasto, cuotas: n, monto_total: redondear(cs.reduce((t, c) => t + (Number(c.monto) || 0), 0)) });
+}
+/** La lista de una persona; una suscripción sin cargo en la tarjeta se prevé desde la lista. */
+function listaNueva(quien) {
+  const sinCargo = SUSCRIPCIONES.filter((s) => s.quien === quien && !cargoDe(s))
+    .map(({ id, nombre, monto, palabras }) => ({ id, nombre, monto, cada: 1, palabras }));
+  return [...(quien === 'J' ? LISTA_J : LISTA_C), ...sinCargo];
+}
+const LISTA_FUERA = /disney|apple|nube|seguro|salish|prote[ií]na|creatina|recarga|renovaci|estado de cuenta|broadnet/i;
 /** Así lo escribe la gente —y así está en los datos—: «Anthropic» y «Antrhopic». */
 const ES_ANTHROPIC = /anthropic|antrhopic/i;
 
@@ -16224,30 +16299,43 @@ const AJUSTES = [
   },
   {
     /*
-     * Qué es recurrente en Presupuesto, como se respondió el 25 de diciembre:
-     * cada mes (o cada dos) pasan el plan celular, el streaming, el seguro de
-     * la tarjeta, el combustible, la ofrenda, los víveres, la higiene y el
-     * gimnasio. Viajes, bebidas, casa e intereses no. Desde ahora la app
-     * propone y solo suma lo confirmado.
+     * Lo recurrente de Presupuesto, con los valores que se dieron el 26 de
+     * diciembre. Cada cosa en un solo sitio: lo que ya es un cargo mensual de
+     * una tarjeta (seguro, Disney, Apple, la nube) va en la tarjeta —se
+     * continúa durante 2027— y no en la lista; las recargas son Broadnet (pago
+     * fijo); proteína y creatina, simuladas. La lista es la de «Comparar».
      */
-    id: 'recurrentes-confirmados-2026-12',
+    id: 'recurrentes-lista-2026-12',
     revisar() {
-      if (db.config.recurrentes_confirmar === 'Si') return { estado: 'ya', titulo: 'Presupuesto: tus recurrentes', texto: 'ya están confirmados' };
-      const nombres = new Set(db.categorias.map((c) => claveGasto(c.nombre)));
-      if (!RECURRENTES_SI.some((n) => nombres.has(claveGasto(n)))) return { estado: 'nada' };
+      if (db.config.recurrentes_lista === 'Si') return { estado: 'ya', titulo: 'Presupuesto: tu lista de recurrentes', texto: 'ya está puesta' };
+      if (!db.gastosTarjeta.length) return { estado: 'nada' };
+      const fila = (x) => `${esc(x.nombre)} ${x.monto == null ? '(promedio de tus compras)' : `<strong>${money(x.monto)}</strong>${x.cada > 1 ? ` cada ${x.cada} meses` : ' al mes'}`}`;
+      const subs = suscripcionesPorSeguir();
       return {
         estado: 'aplicar',
-        titulo: 'Presupuesto: tus gastos recurrentes',
+        titulo: 'Presupuesto: tu lista de recurrentes',
         texto: `<ul class="ajustes-pasos">
-          <li class="aplicar">Cuentan como recurrentes: <strong>plan celular, streaming, seguro de la tarjeta, combustible, ofrenda, víveres, higiene y cuidado, gimnasio y deporte</strong></li>
-          <li class="aplicar">No cuentan: viajes, bebidas, casa, intereses bancarios</li>
-          </ul><p class="pista">Lo demás que la app vea repetirse saldrá en Presupuesto, en «Por confirmar», y no sumará hasta que digas que sí. No cambia ningún gasto apuntado.</p>`,
+          ${subs.length ? `<li class="aplicar">Ya son cargos de tus tarjetas y siguen ahí cada mes de 2027: ${subs.map((x) => `${esc(x.gasto.detalle)} <strong>${money(x.monto)}</strong>`).join('; ')}. No van en la lista, para no contarlos dos veces</li>` : ''}
+          <li class="aplicar">La lista de recurrentes suma solo esto: ${[...listaNueva('J'), ...listaNueva('C')].map(fila).join('; ')}</li>
+          <li class="aplicar">Salen: recargas de celular (es Broadnet, que ya es pago fijo), Salish K Plus, renovación de tarjeta y estado de cuenta, juego, viajes, bebidas, casa, intereses y deporte</li>
+          </ul><p class="pista">No cambia ningún gasto ya hecho. La lista se cambia en Presupuesto › Comparar.</p>`,
       };
     },
     aplicar() {
+      const listas = { J: listaNueva('J'), C: listaNueva('C') };
+      suscripcionesPorSeguir().forEach(seguirSuscripcion);
       db.config.recurrentes_confirmar = 'Si';
-      RECURRENTES_SI.forEach((n) => { guardarAjuste(claveGasto(n), { confirmado: true, activo: true }); db.config[`plan_no_${claveGasto(n)}`] = ''; });
-      RECURRENTES_NO.forEach((n) => guardarAjuste(claveGasto(n), { confirmado: false }));
+      db.config.recurrentes_lista = 'Si';
+      const fuera = (x) => LISTA_FUERA.test(`${x.nombre} ${(x.palabras || []).join(' ')}`);
+      ['J', 'C'].forEach((quien) => {
+        const ids = new Set([...LISTA_J, ...LISTA_C].map((x) => x.id));
+        // Lo que se haya añadido a mano se queda.
+        const suyos = listaComunes(quien).filter((x) => !ids.has(x.id) && !fuera(x));
+        guardarListaComunes(quien, [...listas[quien], ...suyos]);
+      });
+      [['Combustible', 'lista'], ['Viveres', 'lista'], ['Ofrenda', 'lista'], ['Streaming', 'lista'], ['Higiene y cuidado', 'lista'], ['Seguro tarjeta', 'lista'],
+        ['Plan celular', false], ['Deporte y fitness', false], ['Gimnasio', false], ['Viajes', false], ['Bebidas', false], ['Casa', false], ['Intereses bancarios', false]]
+        .forEach(([n, confirmado]) => guardarAjuste(claveGasto(n), { confirmado, activo: true }));
     },
   },
   {
@@ -22690,7 +22778,8 @@ function render(raiz, { irA } = {}) {
   // Con confirmación: lo que la app propone (sin sumar) y lo que ya se dijo que no.
   const propuestas = todas.filter((r) => !r.manual && r.propuesta && !estaExcluida(r.clave));
   const negadas = todas.filter((r) => !r.manual && confirmaRecurrentes() && r.confirmado === false);
-  const irregulares = todas.filter((r) => !r.fiable && !r.propuesta && !negadas.includes(r));
+  // Con confirmación, lo que no se propuso ni se negó no hace falta listarlo.
+  const irregulares = todas.filter((r) => !r.fiable && !r.propuesta && !negadas.includes(r) && !(confirmaRecurrentes() && !r.manual));
 
   /*
    * Los periódicos se parten en dos, que no son lo mismo aunque los dos
@@ -22704,8 +22793,12 @@ function render(raiz, { irA } = {}) {
   const suma = (lista) => redondear(lista.filter((r) => !r.cubierto).reduce((t, r) => t + r.porMes, 0));
 
   // Para los totales de arriba da igual de dónde salga cada gasto.
-  const totalFijos = suma(fiables.filter((r) => r.tipo === 'Fijo'));
-  const totalVariables = suma(fiables.filter((r) => r.tipo !== 'Fijo'));
+  // Con confirmación, lo recurrente es la lista de gastos comunes: la de valor puesto es fija; la del promedio, variable.
+  const lista = confirmaRecurrentes() ? comunesDeLista(plan.filas.map((f) => f.mes), estado.quien).items : null;
+  const deLista = (fija) => redondear((lista || []).filter((x) => (listaComunes(x.usuario).find((y) => y.id === x.id)?.monto != null) === fija)
+    .reduce((t, x) => t + x.alMes, 0));
+  const totalFijos = redondear(suma(fiables.filter((r) => r.tipo === 'Fijo')) + deLista(true));
+  const totalVariables = redondear(suma(fiables.filter((r) => r.tipo !== 'Fijo')) + deLista(false));
 
   /*
    * Lo escrito a mano va en su propia caja, y la primera. Mezclado entre lo
@@ -22735,7 +22828,7 @@ function render(raiz, { irA } = {}) {
   const comunes = fiables.filter((r) => !r.manual)
     .sort((a, b) => (a.tipo === b.tipo ? b.porMes - a.porMes : a.tipo === 'Fijo' ? -1 : 1));
   const contexto = {
-    plan, quien: estado.quien, pagosFijos, simulados, comunes, suma, propuestas, negadas,
+    plan, quien: estado.quien, pagosFijos, simulados, comunes, suma, propuestas, negadas, lista,
   };
 
   raiz.innerHTML = `
@@ -22957,11 +23050,17 @@ function render(raiz, { irA } = {}) {
     btn.addEventListener('click', () => {
       const clave = btn.dataset.recurrente;
       const si = btn.dataset.resp === 'si';
-      guardarAjuste(clave, { confirmado: si, activo: true });
+      // «Sí» añade la categoría a la lista, con el promedio de lo comprado.
+      const r = todas.find((x) => x.clave === clave);
+      const quien = estado.quien === 'C' ? 'C' : 'J';
+      if (si && r && !listaComunes(quien).some((x) => x.id === `cat-${clave}`)) {
+        guardarListaComunes(quien, [...listaComunes(quien), { id: `cat-${clave}`, nombre: r.detalle, monto: null, cada: 1, palabras: [r.detalle] }]);
+      }
+      guardarAjuste(clave, { confirmado: si ? 'lista' : false, activo: true });
       db.config[`plan_no_${clave}`] = '';
       db.config.recurrentes_confirmar = 'Si';
       guardar();
-      brindis(si ? 'Cuenta como recurrente' : 'No cuenta como recurrente');
+      brindis(si ? 'Añadido a tus recurrentes' : 'No cuenta como recurrente');
       render(raiz, { irA });
     });
   });
@@ -23904,18 +24003,22 @@ function listaDecidir(filas, soloSi = false) {
     </li>`).join('')}</ul>`;
 }
 
-function tarjetaComunes({ comunes, suma, propuestas, negadas }) {
+function tarjetaComunes({ comunes, suma, propuestas, negadas, lista }) {
   const confirmar_ = confirmaRecurrentes();
   return `<header><h2><span class="pz-num com">4</span>Comunes</h2><button type="button" class="btn pequeno" data-tabla="comunes">▦ Tabla</button></header>
-    <p class="pz-sub">${confirmar_ ? 'Lo que confirmaste que se repite. La app te propone lo que ve y <b>no suma hasta que lo confirmes</b>.'
-    : 'Lo que la app ve que se repite en tu historial. <b>Puede pasar o no:</b> es una estimación.'}
-      Cuando la compra ocurre, pasa a «Lo real». «Dejar fuera» lo saca de la proyección (3).</p>
+    <p class="pz-sub">${confirmar_ ? 'Solo lo que está en tu lista, con sus valores. La app propone lo que ve repetirse y <b>no suma hasta que lo añadas</b>. Cuando la compra ocurre, pasa a «Lo real».'
+    : 'Lo que la app ve que se repite en tu historial. <b>Puede pasar o no:</b> es una estimación. Cuando la compra ocurre, pasa a «Lo real». «Dejar fuera» lo saca de la proyección (3).'}</p>
 
-    ${listaPlegable('comunes', 'Gastos que se repiten', comunes.length
+    ${confirmar_ ? listaPlegable('mi-lista', 'Mis recurrentes', `${lista.length} · ${money(redondear(lista.reduce((t, x) => t + x.alMes, 0)))} al mes`,
+    `<ul class="lista">${lista.map((x) => `
+      <li class="detallada"><div class="principal"><div class="titulo">${esc(x.nombre)}</div>
+        <div class="meta">${x.cada > 1 ? `${money(x.monto)} cada ${x.cada} meses` : 'cada mes'} · ${esc(x.usuario)}</div></div>
+        <div class="monto">${money(x.alMes)}<span class="pie">al mes</span></div></li>`).join('')}</ul>
+    <p class="pista">Se cambian o se quitan en «Comparar», en «Lo común que se compara».</p>`) : listaPlegable('comunes', 'Gastos que se repiten', comunes.length
     ? `${comunes.length} · ${money(suma(comunes))} al mes` : 'ninguno',
   comunes.length ? listaRecurrencias(comunes, false) : `
-      <p class="vacio">${confirmar_ ? 'Todavía no confirmaste ninguno.' : `Todavía no hay gastos que se repitan con un ritmo reconocible:
-        hacen falta al menos tres apariciones.`}</p>`)}
+      <p class="vacio">Todavía no hay gastos que se repitan con un ritmo reconocible:
+        hacen falta al menos tres apariciones.</p>`)}
     ${propuestas.length ? listaPlegable('propuestas', 'Por confirmar', `${propuestas.length} · no suman`,
     `<p class="pista" style="margin-top:0">La app ve que se repiten. ¿Son recurrentes?</p>${listaDecidir(propuestas)}`) : ''}
     ${negadas.length ? listaPlegable('no-recurrentes', 'Dijiste que no son recurrentes', `${negadas.length}`,
