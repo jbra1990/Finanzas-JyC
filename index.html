@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-U4d6WxBA0iQF+GFj4ZfaE9daPeBtV59iRZQI6bFJw98='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-EPR300/MJT7a/LZTvcsdJoCM2VGfc/U4OggRASdShDw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -4398,7 +4398,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = '1cf102ec42';
+window.__VERSION_APP__ = 'e450e8b46b';
 
 M["cerradura"] = (function () {
 /**
@@ -11653,7 +11653,7 @@ M["plan"] = (function () {
  */
 
 const {db} = M["store"];
-const {claveMes, mesActual, difMeses, redondear, isoLocal, sumarDias, diasEntre, sumarMeses, rangoMeses, nombreMes, hoyLocal, money, esIngresoReal, esFinanciacion, comprometidoEnMes} = M["calc"];
+const {claveMes, mesActual, difMeses, repartirCuotas, redondear, isoLocal, sumarDias, diasEntre, sumarMeses, rangoMeses, nombreMes, hoyLocal, money, esIngresoReal, esFinanciacion, comprometidoEnMes} = M["calc"];
 /** Con menos de tres apariciones no hay periodicidad, hay casualidad. */
 const MIN_OCURRENCIAS = 3;
 
@@ -11884,6 +11884,18 @@ function alMesConfirmado(items) {
   if (!meses.length) return { monto: redondear(mediana(items.map((x) => x.monto))), paso: 1 };
   const saltos = meses.slice(1).map((m, i) => difMeses(meses[i], m));
   return { monto: redondear(mediana(meses.map((m) => totales.get(m)))), paso: saltos.length && mediana(saltos) >= 1.5 ? 2 : 1 };
+}
+
+/*
+ * Algo que se compra cada varios meses y se difiere («$65 cada 4 meses, a 3»):
+ * `monto` es la compra, `cadencia` cada cuánto, `aCuotas` en cuántas se paga y
+ * `primera` el mes de la primera. Devuelve el mes de la próxima compra.
+ */
+const mesesEntreCompras = (f) => Math.max(1, Math.round((Number(f.cadencia) || 30) / 30));
+function proximaCompra(f, desde) {
+  let m = f.primera || desde;
+  while (m < desde) m = sumarMeses(m, mesesEntreCompras(f));
+  return m;
 }
 
 /** Medios de pago que distingue el presupuesto. */
@@ -12421,7 +12433,7 @@ function recurrencias(quien = null) {
         porMes: f.cadencia > 0 ? porMesDe(f.monto, f.cadencia) : 0,
         ultima: f.desde || hoy,
         diasDesde: 0,
-        proxima: sumarDias(f.desde || hoy, f.cadencia),
+        proxima: Number(f.aCuotas) > 1 ? `${proximaCompra(f, mesHoy0)}-01` : sumarDias(f.desde || hoy, f.cadencia),
         ajustado: true,
         manual: true,
       };
@@ -12458,6 +12470,8 @@ const creadaEl = (r) => {
   return /^\d{4}-\d{2}-\d{2}$/.test(String(r.desde || '').slice(0, 10)) ? String(r.desde).slice(0, 10) : '';
 };
 function compraDeLaSimulacion(r, usadas = new Set()) {
+  // Lo que se repite cada mes no se «cumple» con una compra: sigue viniendo.
+  if (r.clase === 'periodico') return null;
   const total = Number(r.total) || (Number(r.monto) || 0) * (Number(r.cuotas) || 1);
   if (!(total > 0)) return null;
   const desde = creadaEl(r);
@@ -12892,6 +12906,15 @@ function proyeccion(meses, { excluidas = null, quien = null } = {}) {
         if (r.manual && i < (r.pagadas || 0)) continue;
         const importe = i === r.cuotas - 1 ? (r.ultimaCuota ?? r.monto) : r.monto;
         sumar(sumarMeses(r.desdeMes, i), importe, `cuota ${i + 1} de ${r.cuotas}`, true);
+      }
+    } else if (r.manual && Number(r.aCuotas) > 1) {
+      // Cada compra se reparte en sus cuotas: el mes de la compra y los siguientes.
+      const cuotas = repartirCuotas(r.monto, Number(r.aCuotas));
+      const ultimo = meses[meses.length - 1];
+      let m = r.primera || claveMes(r.ultima);
+      for (let i = 0; i < 400 && m <= ultimo; i += 1) {
+        cuotas.forEach((c, k) => sumar(sumarMeses(m, k), c, `cuota ${k + 1} de ${cuotas.length}`));
+        m = sumarMeses(m, mesesEntreCompras(r));
       }
     } else if (r.mensual) {
       // Varias veces al mes: se presupuesta el importe mensual completo.
@@ -15473,7 +15496,7 @@ M["ajustes"] = (function () {
 const {db, upsert, guardar, quitarCuotas, sepultar, eliminar} = M["store"];
 const {alCambiarSync, configurado, estadoSync} = M["sync"];
 const {registrarGastoTarjeta} = M["forms"];
-const {fijosManuales, borrarManual, compraQueLoCubre, recurrencias, estaExcluida, claveGasto, guardarAjuste, guardarManual} = M["plan"];
+const {fijosManuales, borrarManual, compraQueLoCubre, recurrencias, estaExcluida, claveGasto, guardarAjuste, guardarManual, listaComunes, guardarListaComunes, esSimulacion} = M["plan"];
 const {money, nombreMes, sumarMeses, claveEstadoCuenta, redondear, esIngresoReal, textoFecha, hoyLocal, estadoTarjeta, pagoDeTarjeta, diaDeCobro, saldoDeCapital, movimientosDeCuenta} = M["calc"];
 const {$, esc, modal, brindis} = M["ui"];
 const CLAVE = 'ajustes_hechos';
@@ -16151,6 +16174,56 @@ const AJUSTES = [
   },
   {
     /*
+     * Proteína y creatina no son gastos comunes (no hay ninguna compra): son
+     * compras que se piensan hacer y diferir a 3 —proteína $120 cada 3 meses,
+     * creatina $65 cada 4—, así que van en la simulación y salen de la lista de
+     * comunes. Y Broadnet, $15,50 al mes desde Banco del Pacífico 1, es un pago
+     * fijo.
+     */
+    id: 'proteina-simulada-broadnet-fijo',
+    revisar() {
+      if (!db.cuentas.some((c) => c.id === 'PACIFICO-1') || !db.gastosTarjeta.length) return { estado: 'nada' };
+      const p = planProteinaBroadnet();
+      const titulo = 'Presupuesto: proteína, creatina y Broadnet';
+      if (!p.comunes.length && !p.viejas.length && !p.nuevas.length && p.tieneBroadnet) {
+        return { estado: 'ya', titulo, texto: 'ya están así' };
+      }
+      const li = (t) => `<li class="aplicar">${t}</li>`;
+      return {
+        estado: 'aplicar',
+        titulo,
+        texto: `<ul class="ajustes-pasos">
+          ${p.comunes.length ? li(`${p.comunes.map((x) => `«${esc(x.nombre)}»`).join(' y ')} salen de los gastos comunes: no hay ninguna compra`) : ''}
+          ${p.viejas.map((f) => li(`Se quita la simulación anterior «${esc(f.detalle)}» (${money(f.monto)}${f.clase === 'plazos' ? ` × ${Number(f.cuotas)}` : ''}), para no contarla dos veces`)).join('')}
+          ${p.nuevas.map((x) => li(`Simulación «${x.nombre}»: una compra de <strong>${money(x.monto)}</strong> cada ${x.cada} meses, diferida a 3, desde enero`)).join('')}
+          ${p.tieneBroadnet ? '' : li('Pago fijo «Broadnet»: <strong>$15,50 al mes</strong> en efectivo desde Banco del Pacífico 1, desde enero (diciembre ya está pagado)')}
+          </ul><p class="pista">No cambia ningún gasto apuntado. Se puede corregir en Presupuesto.</p>`,
+      };
+    },
+    aplicar() {
+      const p = planProteinaBroadnet();
+      if (p.comunes.length) guardarListaComunes('J', listaComunes('J').filter((x) => !SIMULADAS.some((y) => y.es.test(x.nombre))));
+      p.viejas.forEach((f) => { borrarManual(f.id); guardarAjuste(f.id, null); });
+      const activas = new Set(db.categorias.filter((c) => c.activa !== 'No').map((c) => c.nombre));
+      p.nuevas.forEach((x) => {
+        const antes = p.viejas.find((f) => x.es.test(f.detalle || ''));
+        guardarManual({
+          id: x.id, detalle: x.nombre, categoria: antes?.categoria || (activas.has('Deporte y fitness') ? 'Deporte y fitness' : ''),
+          medio: 'Tarjeta', tarjeta: 'TC-PICH', usuario: 'J', simulacion: true, tipo: 'Fijo', clase: 'periodico',
+          monto: x.monto, cadencia: x.cada * 30, aCuotas: 3, primera: '2027-01', desde: '2027-01-01', activo: true,
+        });
+      });
+      if (!p.tieneBroadnet) {
+        guardarManual({
+          id: ID_FIJO_BROADNET, detalle: 'Broadnet', categoria: categoriaParecida('Broadnet'),
+          medio: 'Efectivo', cuenta: 'PACIFICO-1', usuario: 'J', simulacion: false, tipo: 'Fijo', clase: 'periodico',
+          monto: 15.5, cadencia: 30, desde: '2026-12-09', activo: true,
+        });
+      }
+    },
+  },
+  {
+    /*
      * Qué es recurrente en Presupuesto, como se respondió el 25 de diciembre:
      * cada mes (o cada dos) pasan el plan celular, el streaming, el seguro de
      * la tarjeta, el combustible, la ofrenda, los víveres, la higiene y el
@@ -16728,6 +16801,24 @@ function planBoliDic17() {
   const faltas = faltasDelPeriodo(est, 'AJ-BOLI-2026-12-17', { importes: true });
   antes.forEach(({ c, monto }) => { c.monto = monto; });
   return { disney: antes.map(({ c, monto }) => ({ ...c, monto })), k193, categoriaK193, ...faltas };
+}
+
+/** Lo que se piensa comprar y diferir a 3: no son gastos comunes. */
+const SIMULADAS = [
+  { id: 'fijo-sim-proteina', nombre: 'Proteína', es: /prote[ií]na/i, monto: 120, cada: 3 },
+  { id: 'fijo-sim-creatina', nombre: 'Creatina', es: /creatina/i, monto: 65, cada: 4 },
+];
+const ID_FIJO_BROADNET = 'fijo-broadnet';
+/** Lo que falta para que proteína y creatina sean simuladas y Broadnet un pago fijo. */
+function planProteinaBroadnet() {
+  const manuales = fijosManuales();
+  const nombra = (t) => SIMULADAS.some((x) => x.es.test(t || ''));
+  return {
+    comunes: listaComunes('J').filter((x) => nombra(x.nombre)),
+    viejas: manuales.filter((f) => !SIMULADAS.some((x) => x.id === f.id) && nombra(f.detalle) && esSimulacion({ ...f, manual: true })),
+    nuevas: SIMULADAS.filter((x) => !manuales.some((f) => f.id === x.id)),
+    tieneBroadnet: manuales.some((f) => /broadnet/i.test(f.detalle || '')),
+  };
 }
 
 /** Pichincha al 18 de diciembre: el pago de noviembre, el abono de $1,25 y lo que falte. */
@@ -22783,7 +22874,8 @@ function render(raiz, { irA } = {}) {
       const r = todas.find((x) => x.clave === btn.dataset.editar);
       if (!r) return;
       // Una simulación tiene su propio formulario, corto: qué, cuánto y cómo se paga.
-      if (r.manual && esSimulacion(r)) formSimulacion(r, recargar);
+      // Una simulación que se repite se corrige en el formulario de lo periódico.
+      if (r.manual && esSimulacion(r) && r.clase !== 'periodico') formSimulacion(r, recargar);
       else formFijo(r, recargar);
     });
   });
@@ -23908,7 +24000,8 @@ function listaRecurrencias(filas, fuera) {
           ${fuera !== false ? '' : r.cubierto ? `<button class="btn pequeno primario" data-quitar-cubierto="${esc(r.clave)}">Quitar de aquí</button>${
   esSimulacion(r) ? `<button class="btn pequeno" data-no-es="${esc(r.clave)}">No es esa compra</button>` : ''}`
     : r.manual && seEjecuta(r) ? `<button class="btn pequeno primario" data-pagar="${esc(r.clave)}">Ejecutar</button>`
-      : r.manual ? `<button class="btn pequeno${
+      // Lo simulado que se repite no se «paga» desde aquí: la compra se apunta como siempre.
+      : r.manual && !(esSimulacion(r) && r.clase === 'periodico') ? `<button class="btn pequeno${
   hecho(r) ? '' : ' primario'}" data-pagar="${esc(r.clave)}">
             ${hecho(r) ? 'Pagado ✓' : 'Pagar'}</button>` : ''}
           ${fuera === null ? '' : `<button class="btn pequeno" data-editar="${esc(r.clave)}">Editar</button>`}
