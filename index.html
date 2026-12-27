@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-dHuZSG0CWYHv03VhHbEHN2Z+4B8QDns5ENWj31ZIi68='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rz20i3d7pEtHdYn0lqFHxAQ7vlkhUziqvc1uFJci5cE='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finanzas J &amp; C</title>
@@ -864,6 +864,7 @@ input, select, textarea {
   border: 1px solid transparent;
   border-radius: var(--radio-s);
   min-height: 44px;
+  font-size: 16px;
   transition: border-color 0.15s, background 0.15s;
 }
 input:not([type='checkbox']):not([type='radio']):not([type='file']),
@@ -1742,7 +1743,7 @@ td.acumulado, tfoot td.acumulado { color: var(--tinta-2); }
   background: transparent;
   color: var(--tinta);
   font-family: inherit;
-  font-size: 14px;
+  font-size: 16px;
 }
 .buscador input::placeholder { color: var(--tinta-3); }
 .buscador input:focus { outline: none; }
@@ -3533,7 +3534,7 @@ window.fetch = (url, ...resto) => (String(url).includes("seed.json")
   ? Promise.resolve(new Response(JSON.stringify(window.__SEMILLA__),
       { headers: { "Content-Type": "application/json" } }))
   : __fetchOriginal(url, ...resto));
-window.__VERSION_APP__ = 'f9ec87b1a9';
+window.__VERSION_APP__ = 'd4e286467e';
 
 M["cerradura"] = (function () {
 
